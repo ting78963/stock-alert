@@ -34,6 +34,12 @@ def indicator_lines(indicators):
         result.append(_text("20MA✦ 今日站上"))
     if indicators.get("strong_buy") is True:
         result.append(_text("🔥 強勢買進訊號 🔥"))
+    quality=indicators.get("quality")
+    if isinstance(quality,dict) and quality.get("status")=="EVALUATED":
+        if quality.get("hint")=="six_advantage":
+            result.append(_text("💎 六項優勢符合"))
+        elif quality.get("hint")=="core":
+            result.append(_text("⭐ 四項核心符合"))
     return result
 
 def enrich_preview(base_flex,indicators):

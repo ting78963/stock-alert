@@ -2,6 +2,7 @@
 from line_indicator_history_reader_v1 import completed_daily_rows
 from line_indicator_partial_day_v1 import append_partial_day
 from line_indicator_calculations_v1 import macd, ma_cross_day, ma_prepare, weekly_kd_label, strong_buy
+from line_quality_hint_v1 import assess_quality
 
 def compute_indicators(symbol, day, minute_rows, cutoff, db_path=None):
     kwargs = {} if db_path is None else {"db_path": db_path}
@@ -29,5 +30,8 @@ def compute_indicators(symbol, day, minute_rows, cutoff, db_path=None):
         "ma_prepare": ma_prepare(rows),
         "strong_buy": strong_buy(history),
         "ma20_first_above": ma20_first_above,
+        # The research OSC excludes the recognition minute. Keep the existing
+        # card OSC above unchanged and expose the separate quality decision.
+        "quality": assess_quality(history, minute_rows, day, cutoff),
     }
     return result

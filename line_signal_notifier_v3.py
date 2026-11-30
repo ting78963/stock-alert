@@ -117,6 +117,10 @@ def main():
     e=load_event(path)
     if a.stock_name.strip():e["stock_name"]=a.stock_name.strip()
     flex=build_flex(e);spec=CARD[e["signal_class"]];name,sid=stock_display(e)
+    indicator_snapshot={}
+    quality_snapshot={"schema":"line_quality_v1","status":"UNKNOWN",
+                      "reason":"indicator_or_enrichment_unavailable",
+                      "core":False,"six_advantage":False,"hint":None}
     # Presentation only: fail open, preserve original signal and LINE dedupe.
     try:
         from line_indicator_snapshot_v1 import compute_indicators
@@ -137,9 +141,20 @@ def main():
         else:
             from line_indicator_flex_preview_v1 import indicator_lines
             print(f"[LINE INDICATOR READY] {e['stock_id']} canonical_rows={len(minutes)} displayed_lines={len(indicator_lines(indicators))}",flush=True)
-        flex=enrich_preview(flex,indicators)
+        enriched_flex=enrich_preview(flex,indicators)
+        if isinstance(indicators,dict):
+            indicator_snapshot={k:v for k,v in indicators.items() if k!="quality"}
+            if isinstance(indicators.get("quality"),dict):
+                quality_snapshot=indicators["quality"]
+        flex=enriched_flex
     except Exception as exc:
         print(f"[LINE INDICATOR SKIP] {e['stock_id']} {type(exc).__name__}: {exc}",flush=True)
+        # Keep the original card and persist only a non-sensitive failure class.
+        indicator_snapshot={}
+        quality_snapshot={"schema":"line_quality_v1","status":"UNKNOWN",
+                          "reason":"indicator_or_enrichment_unavailable",
+                          "error_type":type(exc).__name__,
+                          "core":False,"six_advantage":False,"hint":None}
     print("="*110);print("LINE SIGNAL NOTIFIER v3 | A/B/C/P1 FLEX");print("="*110);print("Mode:","REAL SEND" if a.send else "DRY RUN");print("Event:",path);print("Stock:",f"{name} {sid}");print("Signal:",f"{e['signal_class']} | {spec['title']}");print("Recognition:",e["recognition_time"]);print("Retry key:",retry_key(e))
     if a.preview_json:print(json.dumps(flex,ensure_ascii=False,indent=2))
     if not a.send:print("\nDRY RUN PASS -> NO LINE SEND");return
@@ -149,7 +164,12 @@ def main():
     e["line_retry_key"]=retry_key(e)
     e["flex_v3_sent"]=True
     e["flex_v3_sent_at_utc"]=e["line_sent_at_utc"]
+    # Persist the exact Flex object passed to send(), along with the computed
+    # indicator/quality evidence. Existing F15 event snapshots copy these keys.
+    e["line_flex_v3_snapshot"]=flex
+    e["line_indicator_snapshot_v1"]=indicator_snapshot
+    e["line_quality_assessment_v1"]=quality_snapshot
     atomic_json(path,e)
     print(f"\nLINE FLEX SEND PASS | HTTP {status}")
-    print("Event atomically updated: line_sent=true, flex_v3_sent=true")
+    print("Event atomically updated: line_sent=true, flex_v3_sent=true, Flex/indicator/quality snapshot saved")
 if __name__=="__main__":main()
