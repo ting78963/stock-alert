@@ -76,6 +76,12 @@ def assess_quality(history, minute_rows, day, recognition_minute):
         if len(weeks) < 21:
             return _unknown("weekly_history_lt_21")
 
+        # F15 archives use HH:MM; live canonical bars use HH:MM:SS.
+        minute_rows = [
+            dict(row, minute=str(row["minute"]) + ":00")
+            if len(str(row["minute"])) == 5 else row
+            for row in minute_rows
+        ]
         rec_minute = str(recognition_minute)[:5]
         matching = [r for r in minute_rows
                     if str(r.get("date", day))[:10] == str(day)
@@ -92,6 +98,8 @@ def assess_quality(history, minute_rows, day, recognition_minute):
                          if str(r.get("date", day))[:10] == str(day)
                          and str(r.get("minute", ""))[:5] < rec_minute]
         prefix_rows = append_partial_day(history, prior_minutes, str(day)) if prior_minutes else None
+        if prior_minutes and prefix_rows is None:
+            return _unknown("invalid_partial_day")
         osc_rows = prefix_rows if prefix_rows is not None else history
         osc_result = macd([row["close"] for row in osc_rows])
         osc = osc_result.get("hist")
