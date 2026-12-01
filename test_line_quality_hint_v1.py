@@ -70,29 +70,39 @@ class QualityHintTests(unittest.TestCase):
         self.assertEqual(assess_quality(history, [], "2026-10-26", "10:00:59")["reason"],
                          "recognition_minute_price_missing_or_ambiguous")
 
-    def test_quality_adds_only_one_line_and_preserves_existing_fire_line(self):
-        base = notifier.build_flex({"stock_id":"1301", "signal_class":"A",
-                                    "recognition_time":"10:00:00"})
-        indicators = {"osc":.4, "osc_delta":.2, "strong_buy":True,
-                      "quality":{"status":"EVALUATED", "hint":"six_advantage"}}
-        enriched = enrich_preview(base, indicators)
-        body = enriched["contents"]["body"]["contents"]
-        panel = next(x for x in body if x.get("type")=="box" and
-                     any("OSC" in y.get("text","") for y in x.get("contents",[])))
-        texts = [x["text"] for x in panel["contents"]]
-        self.assertIn("🔥 強勢買進訊號 🔥", texts)
-        self.assertEqual(sum("六項優勢符合" in t or "四項核心符合" in t for t in texts), 1)
-        self.assertEqual(len(body), len(base["contents"]["body"]["contents"])+1)
-
-    def test_core_hint_and_unknown_do_not_add_extra_lines(self):
-        base = notifier.build_flex({"stock_id":"1301", "signal_class":"A",
-                                    "recognition_time":"10:00:00"})
-        core = enrich_preview(base, {"quality":{"status":"EVALUATED","hint":"core"}})
-        unknown = enrich_preview(base, {"quality":{"status":"UNKNOWN","hint":None}})
-        self.assertIn("四項核心符合", str(core))
-        self.assertEqual(len(core["contents"]["body"]["contents"]),
-                         len(base["contents"]["body"]["contents"])+1)
-        self.assertEqual(unknown, base)
+    def test_three_card_variants_preserve_original_stat_geometry(self):
+        for cls in ("P1","A","B","C"):
+            base = notifier.build_flex({"stock_id":"1301","signal_class":cls,
+                                        "recognition_time":"10:00:00"})
+            original = json.loads(json.dumps(base))
+            def stats(card):
+                return next(x for x in card["contents"]["body"]["contents"]
+                            if x.get("layout")=="horizontal" and len(x.get("contents",[]))==4
+                            and all(y.get("layout")=="vertical" for y in x["contents"]))
+            for hint in (None,"core","six_advantage"):
+                indicators={"osc":.4,"osc_delta":.2,"strong_buy":True,
+                            "quality":{"status":"EVALUATED","hint":hint}}
+                card=enrich_preview(base,indicators)
+                body=card["contents"]["body"]
+                texts=[y["text"] for x in body["contents"] for y in x.get("contents",[])
+                       if y.get("type")=="text"]
+                self.assertLess(texts.index("🔥 強勢買進訊號 🔥"),
+                                next(i for i,t in enumerate(texts) if t.startswith("OSC +")))
+                self.assertEqual("💎 四項優勢" in texts,hint=="core")
+                self.assertEqual("六項優勢" in texts,hint=="six_advantage")
+                self.assertEqual(body.get("backgroundColor"),
+                                 "#801B2B" if hint=="six_advantage" else None)
+                def geometry(node):
+                    if isinstance(node,list):return [geometry(x) for x in node]
+                    if isinstance(node,dict):return {k:geometry(v) for k,v in node.items() if k!="color"}
+                    return node
+                self.assertEqual(geometry(stats(card)),geometry(stats(base)))
+                self.assertEqual(base,original)
+                self.assertEqual(card["contents"]["size"],base["contents"]["size"])
+                if hint=="six_advantage":
+                    self.assertIn("無均線壓力・10–11點辨識・漲幅4～5%",texts)
+                    self.assertTrue(any(x.get("backgroundColor")=="#FFFFFF" for x in body["contents"]))
+            self.assertEqual(enrich_preview(base,{"quality":{"status":"UNKNOWN"}}),base)
 
     def test_sent_event_persists_exact_flex_and_quality_snapshot(self):
         event = {"schema":"b_signal_event_v1", "date":"2026-10-26",
@@ -153,7 +163,7 @@ class QualityHintTests(unittest.TestCase):
             saved=json.loads(path.read_text(encoding="utf-8"))
             self.assertTrue(saved["line_sent"])
             self.assertEqual(saved["line_quality_assessment_v1"]["status"],"UNKNOWN")
-            self.assertNotIn("四項核心符合",str(send.call_args.args[1]))
+            self.assertNotIn("四項優勢",str(send.call_args.args[1]))
 
 
 if __name__ == "__main__":
