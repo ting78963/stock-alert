@@ -83,7 +83,7 @@ def build_flex(e):
     if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
     contents += [
       {"type":"text","text":spec["desc"],"size":"sm","color":"#676C75","wrap":True,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("目標漲幅",spec["target"]),stat_cell("常見達標",spec["common"]),stat_cell("多數達標",spec["majority"]),stat_cell("15日最大延伸",spec["extension"])]},
+      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("目標漲幅",spec["target"]),stat_cell("常見達標",spec["common"]),stat_cell("多數達標",spec["majority"]),stat_cell("15日延伸",spec["extension"])]},
       {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"▲   立即買進","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
       {"type":"text","text":f"◷  趨勢已成立  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・僅供參考","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"Trade Smart | Your Edge","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
