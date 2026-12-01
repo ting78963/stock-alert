@@ -32,25 +32,64 @@ def indicator_lines(indicators):
     elif indicators.get("ma_prepare") is True:result.append(_text("5、20MA✦ 準備交叉"))
     if indicators.get("ma20_first_above") is True:
         result.append(_text("20MA✦ 今日站上"))
-    if indicators.get("strong_buy") is True:
-        result.append(_text("🔥 強勢買進訊號 🔥"))
-    quality=indicators.get("quality")
-    if isinstance(quality,dict) and quality.get("status")=="EVALUATED":
-        if quality.get("hint")=="six_advantage":
-            result.append(_text("💎 六項優勢符合"))
-        elif quality.get("hint")=="core":
-            result.append(_text("⭐ 四項核心符合"))
     return result
 
+def advantage_lines(indicators):
+    if not isinstance(indicators,dict):return []
+    lines=[]
+    if indicators.get("strong_buy") is True:
+        lines.append(_text("🔥 強勢買進訊號 🔥"))
+    quality=indicators.get("quality")
+    if isinstance(quality,dict) and quality.get("status")=="EVALUATED":
+        hint=quality.get("hint")
+        if hint in ("core","six_advantage"):
+            six=hint=="six_advantage"
+            lines.append(_text("六項優勢" if six else "💎 四項優勢"))
+            descriptions=(
+                ("站上20MA・OSC正值上揚・週KD多頭上揚",
+                 "無均線壓力・10–11點辨識・漲幅4～5%") if six else
+                ("站上20MA・OSC正值上揚",
+                 "週KD多頭上揚・無均線壓力"))
+            for value in descriptions:
+                lines.append({"type":"text","text":value,"size":"xxs",
+                              "color":"#FFFFFF" if six else GRAY,
+                              "wrap":True,"margin":"xs"})
+    return lines
+
+def _special_palette(node):
+    if isinstance(node,list):
+        for child in node:_special_palette(child)
+    elif isinstance(node,dict):
+        colors={"#B4232C":"#FFFFFF","#1F2328":"#FFFFFF",
+                "#8A8F98":"#DDB7BE","#676C75":"#E4C8CD",
+                "#ECEDEF":"#A9515E","#D9A400":"#F4D69B",
+                ORANGE:"#F4D69B",RED:"#FFFFFF",GREEN:"#9CE6B5"}
+        if node.get("color") in colors:node["color"]=colors[node["color"]]
+        if node.get("backgroundColor")=="#981B25":
+            node["backgroundColor"]="#FFFFFF"
+            for child in node.get("contents",[]):
+                if child.get("type")=="text":child["color"]="#801B2B"
+        for child in node.get("contents",[]):_special_palette(child)
+
 def enrich_preview(base_flex,indicators):
-    """Insert in SAME card immediately above existing buy action; preserve all else."""
+    """Preserve base card geometry; insert advantage panel before technical indicators."""
     flex=deepcopy(base_flex)
     body=flex["contents"]["body"]["contents"]
     lines=indicator_lines(indicators)
-    if not lines:return flex
+    advantages=advantage_lines(indicators)
+    if not lines and not advantages:return flex
     target=next((i for i,x in enumerate(body)
                  if x.get("type")=="box" and x.get("backgroundColor")=="#981B25"),None)
     if target is None:raise ValueError("existing buy action not found; no enrichment")
-    panel={"type":"box","layout":"vertical","margin":"lg","contents":lines}
-    body.insert(target,panel)
+    panels=[]
+    if advantages:
+        panels.append({"type":"separator","color":"#ECEDEF","margin":"lg"})
+        panels.append({"type":"box","layout":"vertical","margin":"md","contents":advantages})
+        if lines:panels.append({"type":"separator","color":"#ECEDEF","margin":"lg"})
+    if lines:panels.append({"type":"box","layout":"vertical","margin":"lg","contents":lines})
+    body[target:target]=panels
+    quality=indicators.get("quality") if isinstance(indicators,dict) else None
+    if isinstance(quality,dict) and quality.get("status")=="EVALUATED" and quality.get("hint")=="six_advantage":
+        flex["contents"]["body"]["backgroundColor"]="#801B2B"
+        _special_palette(flex["contents"]["body"])
     return flex
