@@ -49,6 +49,22 @@ class QualityHintTests(unittest.TestCase):
         self.assertEqual(quality["inputs"]["osc_time_policy"], "strictly_before_recognition_minute")
         self.assertAlmostEqual(quality["inputs"]["gain_pct"], 4.5)
 
+    def test_archive_minute_format_matches_live_and_invalid_prefix_is_unknown(self):
+        history = rising_history()
+        prior = history[-1]["close"]
+        mins = [
+            {"minute":"09:59:00", "open":prior, "high":prior+1,
+             "low":prior, "close":prior+.8},
+            {"minute":"10:00:00", "open":prior, "high":prior*1.045,
+             "low":prior, "close":prior*1.045},
+        ]
+        live = assess_quality(history, mins, "2026-10-26", "10:00:59")
+        archive = [dict(r, minute=r["minute"][:5]) for r in mins]
+        self.assertTrue(live["six_advantage"])
+        self.assertEqual(live, assess_quality(history, archive, "2026-10-26", "10:00"))
+        invalid = [dict(mins[0], high=0), mins[1]]
+        self.assertEqual(assess_quality(history, invalid, "2026-10-26", "10:00")["status"], "UNKNOWN")
+
     def test_six_is_lower_inclusive_upper_exclusive_and_hour_10(self):
         history = rising_history()
         prior = history[-1]["close"]
