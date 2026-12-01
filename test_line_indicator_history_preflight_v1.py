@@ -16,6 +16,7 @@ class HistoryPreflightTests(unittest.TestCase):
             with sqlite3.connect(path) as db:
                 db.execute("UPDATE daily_ohlcv SET high=10 WHERE symbol=?", ("1301",))
             self.assertEqual(audit(path, "1301", "2026-10-26", min_days=1)["reason"], "INVALID_OHLC")
+            db.close()
 
     def test_excludes_asof_day_and_requires_prior_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -32,6 +33,7 @@ class HistoryPreflightTests(unittest.TestCase):
             blocked = audit(path, "1301", "2026-10-26", min_days=2)
             self.assertEqual(blocked["status"], "BLOCKED")
             self.assertEqual(blocked["reason"], "INSUFFICIENT_DAYS")
+            db.close()
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ class SnapshotTests(unittest.TestCase):
                     items.append(("1301", d.isoformat(), price, price + 1, price - 1, price))
                     d += timedelta(days=1)
                 db.executemany("INSERT INTO daily_ohlcv VALUES (?,?,?,?,?,?)", items)
+            db.close()
             today = "2026-10-26"
             minutes = [{"date": today, "minute": "09:00:00", "open": 102, "high": 104, "low": 101, "close": 103}]
             result = compute_indicators("1301", today, minutes, "09:00:59", dbpath)
@@ -50,6 +51,7 @@ class SnapshotTests(unittest.TestCase):
                     rows.append(("1301",d.isoformat(),p,p+1,p-1,p))
                     d+=timedelta(days=1)
                 db.executemany("INSERT INTO daily_ohlcv VALUES (?,?,?,?,?,?)",rows)
+            db.close()
             today="2026-10-26"
             minute_rows=[{"date":today,"minute":"09:00:00","open":100,"high":102,"low":99,"close":101}]
             indicators=compute_indicators("1301",today,minute_rows,"09:00:59",dbpath)
