@@ -43,7 +43,9 @@ class OutlookTests(unittest.TestCase):
 
     def test_fx_missing_or_stale_never_forms_resonance(self):
         trend={"weekly":{"structure":"偏多"},"daily":{"structure":"偏多"}}
-        for fx_item in (None,{"status":"stale","change":"-0.02%","trend":{"ma5_vs_ma20":"below"}}):
+        for fx_item in (None,
+                        {"status":"live","change":"-0.02%"},  # missing FX MA data
+                        {"status":"stale","change":"-0.02%","trend":{"ma5_vs_ma20":"below"}}):
             values={"tx":{"status":"live","change":"+1%"},
                     "sox":{"status":"close","change":"+1%"}}
             if fx_item is not None:
