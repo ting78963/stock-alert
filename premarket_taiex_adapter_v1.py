@@ -125,9 +125,19 @@ def market_outlook(trend, values):
         observation+="臺指期持平，開盤方向尚不明朗。"
     else:
         side="偏多" if tx>0 else "偏空"
-        aligned=sox==tx and fx==-tx
+        fx_item=values.get("usdtwd") or {}
+        fx_ma_side=(fx_item.get("trend") or {}).get("ma5_vs_ma20")
+        # USD/TWD falling means TWD appreciation; require both its MA trend
+        # and today's live move to agree before it can count as resonance.
+        fx_resonance=None
+        if fx_item.get("status")=="live":
+            if fx_ma_side=="below" and fx==-1:
+                fx_resonance=1
+            elif fx_ma_side=="above" and fx==1:
+                fx_resonance=-1
+        aligned=sox==tx and fx_resonance==tx
         observation+=f"臺指期顯示開盤{side}傾向。"
-        observation+=("費半與匯率方向一致。" if aligned else "輔助指標未完全確認，仍須觀察。")
+        observation+=("費半與台幣趨勢及當日變動形成同向共振。" if aligned else "輔助指標未完全確認，仍須觀察。")
         if weekly=="偏多":
             title=("多頭共振" if aligned and daily=="偏多" else "偏多但仍須觀察") if tx>0 else "多頭結構下的短線回檔"
         elif weekly=="偏空":
