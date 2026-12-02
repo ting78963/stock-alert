@@ -214,11 +214,22 @@ def _display_time(value):
         return "—"
 
 
+def _received_sort_key(row):
+    value = row.get("accepted_at")
+    sid = str(row.get("stock_id") or "")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=TPE)
+        return (0, parsed.astimezone(TPE), sid)
+    except (AttributeError, TypeError, ValueError):
+        return (1, datetime.max.replace(tzinfo=TPE), sid)
+
+
 def _stock_row(row):
     sid = str(row.get("stock_id") or "")
     name = str(row.get("name") or sid)
-    stock_label = f"{sid} {name}"
-    if len(stock_label) > 2000:
+    if len(name) > 2000:
         raise ValueError("stock text exceeds LINE Flex text limit")
     change = row.get("change_pct")
     if isinstance(change, (int, float)):
@@ -229,22 +240,37 @@ def _stock_row(row):
     source = str(row.get("source") or "未記錄")
     if len(source) > 2000:
         raise ValueError("stock text exceeds LINE Flex text limit")
-    left = {"type": "box", "layout": "vertical", "flex": 1,
-            "contents": [
-                _text(stock_label, size="sm", color="#222222", weight="bold"),
-                {"type": "box", "layout": "baseline", "spacing": "sm", "contents": [
-                    {**_text(f"🕒 {_display_time(row.get('accepted_at'))}",
-                             size="md", color="#243D56", weight="bold"),
-                     "wrap": False, "flex": 0},
-                    {**_text(source, size="xs", color="#8A8A8A"),
-                     "wrap": False, "flex": 0},
-                ]},
-            ]}
-    right = {"type": "box", "layout": "vertical", "flex": 0,
+    time_column = {"type": "box", "layout": "vertical", "width": "64px", "flex": 0,
+                   "justifyContent": "center", "contents": [
+                       {**_text(_display_time(row.get("accepted_at")), size="md",
+                                color="#243D56", weight="bold"),
+                        "wrap": False},
+                   ]}
+    stock_column = {"type": "box", "layout": "vertical", "flex": 1, "spacing": "xs",
+                    "contents": [
+                        _text(name, size="md", color="#222222", weight="bold"),
+                        {**_text(f"{sid} · {source}", size="sm", color="#626873",
+                                 weight="bold"), "wrap": False},
+                    ]}
+    right = {"type": "box", "layout": "vertical", "width": "72px", "flex": 0,
              "justifyContent": "center", "alignItems": "flex-end",
              "contents": [_text(pct, size="lg", color=color, weight="bold", align="end")]}
     return {"type": "box", "layout": "horizontal", "spacing": "md",
-            "alignItems": "center", "contents": [left, right]}
+            "alignItems": "center", "contents": [time_column, stock_column, right]}
+
+
+def _stock_column_header():
+    return {"type": "box", "layout": "horizontal", "spacing": "md",
+            "alignItems": "center", "contents": [
+                {"type": "box", "layout": "vertical", "width": "64px", "flex": 0,
+                 "contents": [_text("時間", size="xs", color="#667085", weight="bold")]},
+                {"type": "box", "layout": "vertical", "flex": 1,
+                 "contents": [_text("股票", size="xs", color="#667085", weight="bold")]},
+                {"type": "box", "layout": "vertical", "width": "72px", "flex": 0,
+                 "alignItems": "flex-end", "contents": [
+                     _text("漲幅", size="xs", color="#667085", weight="bold", align="end")
+                 ]},
+            ]}
 
 
 def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
@@ -264,9 +290,13 @@ def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
         _stat("已發訊號", formal_signal_count, value_color="#E53935"),
     ]}
     core_section = [_text(f"💎 四項優勢｜{core_total}檔", size="sm",
-                          color="#D98B13", weight="bold")]
+                          color="#D98B13", weight="bold"), _stock_column_header()]
     if core_rows:
-        core_section.extend(_stock_row(row) for row in core_rows)
+        for index, row in enumerate(core_rows):
+            if index:
+                core_section.append({"type": "separator", "color": "#D0D5DD",
+                                     "margin": "sm"})
+            core_section.append(_stock_row(row))
     else:
         core_section.append(_text("目前無符合四項優勢股票", size="sm", color="#888888"))
     if len(core_section) > 50:
@@ -298,7 +328,7 @@ def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
 
 def build_report_flex(day, report_time, cumulative_count, active, formal_signal_count):
     core_rows = sorted((row for row in active if row.get("bucket") == "core"),
-                       key=lambda row: row.get("stock_id", ""))
+                       key=_received_sort_key)
     general_count = sum(row.get("bucket") == "general" for row in active)
     unknown_count = sum(row.get("bucket") == "unknown" for row in active)
     common = (day, report_time, cumulative_count, len(core_rows), general_count,
