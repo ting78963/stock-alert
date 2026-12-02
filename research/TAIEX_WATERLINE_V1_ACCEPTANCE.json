@@ -1,0 +1,18 @@
+{
+  "research": "taiex_waterline_v1",
+  "local_synthetic_tests": {"passed": 8, "failed": 0, "errors": 0},
+  "real_render_history": "NOT_RUN",
+  "reason": "The Render persistent-disk file is not present in the local checkout and was not accessed.",
+  "formal_code_modified": false,
+  "market_api_calls": 0,
+  "line_messages": 0,
+  "deployment_or_restart": false,
+  "metrics": ["regime_combinations.csv", "regime_horizons.csv", "crossing_events.csv", "crossing_summary.csv"],
+  "output_default": "/tmp/taiex_waterline_v1",
+  "weekly_ma_contract": "taiex_market_history_v1.completed_week_closes; as-of signal_date + 1 calendar day",
+  "entry_proxy": "next available trading-session close after signal close; not next-session open",
+  "risk_basis": "close-to-close only",
+  "censored_observations": "excluded from rates, not counted as failures",
+  "allocation_or_confirmation_recommendation": false
+}
+
