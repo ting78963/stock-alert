@@ -5,7 +5,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from taiex_fugle_store_v1 import STORE, read_store
 from taiex_trend_narrative_v1 import analyze_taiex
-from research.premarket_risk_waterline_v1 import analyze_history
+from research.premarket_risk_waterline_v1 import seasonal_bias
+from taiex_waterline_state_v1 import replay_waterline
 from taiex_market_history_v1 import completed_week_closes
 from premarket_market_flex_v1 import build_premarket_flex
 from premarket_quote_policy_v1 import validate_quote
@@ -22,7 +23,11 @@ def load_taiex_trend(as_of=None,path=None):
     target=Path(path) if path is not None else STORE
     rows=read_store(target)
     trend=analyze_taiex(rows,report_date)
-    trend["waterline"]=analyze_history(rows,report_date)
+    waterline=replay_waterline(rows,report_date)
+    completed=[r for r in rows if r["date"]<report_date]
+    waterline["seasonal_bias"]=seasonal_bias([r["close"] for r in completed])
+    waterline["close_date"]=completed[-1]["date"] if completed else None
+    trend["waterline"]=waterline
     above=trend["waterline"].get("above",{})
     if above:
         regime="偏多" if above[20] and above[100] else "偏空" if not above[20] and not above[100] else "整理"

@@ -1,0 +1,6 @@
+{
+  "taiex_waterline_state_v1.py": "116a798684fde35e4a3e1687fe8fa7ffb302704476e4aff06ed539492b33c597",
+  "premarket_taiex_adapter_v1.py": "98939d5358d3b493ef43449037ff61144ffdb2dd8ff4a138914d60bdedb0ff17",
+  "tests/test_taiex_waterline_state_v1.py": "99bd259a696ee1111dba9a83edf0aebe80a9a694f0fc6d77da8b202a9f2a38c1",
+  "tests/test_taiex_premarket_adapter_v1.py": "bf2bb9f88ea6939f9532e3499d219fc07521c290ca0dba97df0ca462f6a5287a"
+}

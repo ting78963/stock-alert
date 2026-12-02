@@ -1,0 +1,22 @@
+{
+  "research": "taiex_waterline_stateful_v1",
+  "new_state_tests_passed": 20,
+  "new_state_tests_failed": 0,
+  "taiex_related_discovery_passed": 59,
+  "premarket_related_discovery_passed": 60,
+  "additional_state_rerun_passed": 20,
+  "compile_and_diff_check": "PASS",
+  "real_render_data_read": false,
+  "latest_real_waterline": "UNKNOWN_PENDING_RENDER_READ_ONLY_COMMAND",
+  "market_api_calls": 0,
+  "persistent_state_files_added": 0,
+  "background_processes_added": 0,
+  "line_messages_sent": 0,
+  "deployment": false,
+  "synthetic_replay_525_rows_ms": 347.97,
+  "synthetic_tracemalloc_peak_kib": 395.7,
+  "replay_retains_full_history_in_adapter": false,
+  "render_execution_command": "research/TAIEX_WATERLINE_STATE_V1_RUN.md",
+  "unique_test_cases_passed": 99,
+  "test_executions_passed": 139
+}
