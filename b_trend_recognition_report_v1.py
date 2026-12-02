@@ -254,7 +254,8 @@ def _stock_row(row):
                     ]}
     right = {"type": "box", "layout": "vertical", "width": "72px", "flex": 0,
              "justifyContent": "center", "alignItems": "flex-end",
-             "contents": [_text(pct, size="lg", color=color, weight="bold", align="end")]}
+             "contents": [{**_text(pct, size="md", color=color, weight="bold", align="end"),
+                           "wrap": False}]}
     return {"type": "box", "layout": "horizontal", "spacing": "md",
             "alignItems": "center", "contents": [time_column, stock_column, right]}
 
