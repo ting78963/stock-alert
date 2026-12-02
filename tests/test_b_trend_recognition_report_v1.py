@@ -196,6 +196,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("目前正在辨識：0檔", encoded)
         self.assertIn("💎 四項優勢｜0檔", encoded)
         self.assertIn("尚未確認趨勢，非正式買進訊號", encoded)
+        self.assertEqual(flex["contents"]["body"]["contents"][-1]["text"], "四項優勢為盤中估算")
 
     def test_report_only_evaluates_when_milestone_is_due(self):
         with tempfile.TemporaryDirectory() as root:
@@ -260,6 +261,26 @@ class ReportTests(unittest.TestCase):
         for expected in ("累計接收股票：10檔", "已發送正式訊號：2檔",
                          "2330 台積電｜SURGE", "一般辨識中｜0檔", "資料不足／待確認｜0檔"):
             self.assertIn(expected, encoded)
+
+    def test_large_stock_list_stays_within_flex_component_and_text_limits(self):
+        active = [{"stock_id": str(1000 + i), "name": f"測試名稱{i}",
+                   "source": ("FLOW", "SURGE", "VCP")[i % 3],
+                   "bucket": ("core", "general", "unknown")[i % 3]}
+                  for i in range(1200)]
+        flex = build_report_flex("2026-12-01", "10:30:00", 1200, active, 3)
+        contents = flex["contents"]["body"]["contents"]
+        text_nodes = [node["text"] for node in contents if node.get("type") == "text"]
+        self.assertLessEqual(len(contents), 50)
+        self.assertTrue(all(len(text) <= 2000 for text in text_nodes))
+        joined = "\n".join(text_nodes)
+        self.assertIn("1000 測試名稱0｜FLOW", joined)
+        self.assertIn("2199 測試名稱1199｜VCP", joined)
+
+    def test_stock_list_over_flex_component_limit_fails_closed(self):
+        active = [{"stock_id": str(10000 + i), "name": f"壓力測試{i}",
+                   "source": "FLOW", "bucket": "core"} for i in range(5000)]
+        with self.assertRaisesRegex(ValueError, "component limit"):
+            build_report_flex("2026-12-01", "10:30:00", 5000, active, 0)
 
 
 if __name__ == "__main__":
