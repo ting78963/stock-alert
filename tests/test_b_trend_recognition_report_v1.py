@@ -28,6 +28,17 @@ def report_inner(bubble):
     return body["contents"][1]["contents"]
 
 
+def core_stock_rows(core_section):
+    rows = []
+    for node in core_section.get("contents", []):
+        if node.get("type") != "box" or node.get("layout") != "horizontal":
+            continue
+        first_text = node.get("contents", [{}])[0].get("contents", [{}])[0].get("text")
+        if first_text != "時間":
+            rows.append(node)
+    return rows
+
+
 class FakeRunner:
     def __init__(self, sid, day="2026-12-01", source="FLOW", retired=False):
         self.lock = threading.RLock()
@@ -294,24 +305,45 @@ class ReportTests(unittest.TestCase):
         encoded = json.dumps(flex, ensure_ascii=False)
         for expected in ("◉ B TREND MONITOR", "趨勢辨識報告", "2026-12-01", "10:30",
                          "累計接收", "辨識中", "已發訊號", "10", "2",
-                         "2330 台積電", "🕒 10:06", "SURGE", "+1.23%",
+                         "時間", "股票", "漲幅", "台積電", "2330 · SURGE", "10:06", "+1.23%",
                          "一般辨識中｜0檔", "資料待確認｜0檔",
                          "個股時間為B首次接收時間", "四項優勢及漲幅為盤中估算"):
             self.assertIn(expected, encoded)
+        self.assertNotIn("🕒", encoded)
         header = flex["contents"]["body"]["contents"][0]
         self.assertEqual(header["backgroundColor"], "#243D56")
         self.assertEqual(header["contents"][2]["contents"][1]["size"], "xxl")
         self.assertEqual(flex["contents"]["body"]["backgroundColor"], "#FFFFFF")
         self.assertEqual(flex["contents"]["body"]["paddingAll"], "none")
         inner = report_inner(flex["contents"])
-        row = inner[2]["contents"][1]
-        received = row["contents"][0]["contents"][1]["contents"][0]
+        core = inner[2]
+        self.assertEqual([x["contents"][0]["text"] for x in core["contents"][1]["contents"]],
+                         ["時間", "股票", "漲幅"])
+        row = core["contents"][2]
+        time_col, stock_col, percent_col = row["contents"]
+        received = time_col["contents"][0]
         self.assertEqual((received["text"], received["size"], received["weight"],
-                          received["wrap"], received["flex"]),
-                         ("🕒 10:06", "md", "bold", False, 0))
-        source = row["contents"][0]["contents"][1]["contents"][1]
-        self.assertEqual((source["text"], source["size"], source["color"], source["wrap"]),
-                         ("SURGE", "xs", "#8A8A8A", False))
+                          received["color"], received["wrap"], time_col["width"]),
+                         ("10:06", "md", "bold", "#243D56", False, "64px"))
+        self.assertEqual(stock_col["contents"][0]["text"], "台積電")
+        self.assertEqual((stock_col["contents"][0]["size"], stock_col["contents"][0]["color"],
+                          stock_col["contents"][0]["weight"]), ("md", "#222222", "bold"))
+        source = stock_col["contents"][1]
+        self.assertEqual((source["text"], source["size"], source["color"],
+                          source["weight"], source["wrap"]),
+                         ("2330 · SURGE", "sm", "#626873", "bold", False))
+        self.assertEqual((percent_col["width"], percent_col["alignItems"],
+                          percent_col["contents"][0]["size"], percent_col["contents"][0]["align"]),
+                         ("72px", "flex-end", "lg", "end"))
+        two_rows = build_report_flex("2026-12-01", "10:30:00", 10,
+                                     active + [{"stock_id": "2317", "name": "鴻海",
+                                                "source": "FLOW", "bucket": "core",
+                                                "accepted_at": "2026-12-01T10:07:00+08:00"}], 2)
+        two_core = next(node for node in report_inner(two_rows["contents"])
+                        if node.get("type") == "box"
+                        and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
+        self.assertEqual(two_core["contents"][3], {"type": "separator", "color": "#D0D5DD",
+                                                   "margin": "sm"})
         formal_number = inner[0]["contents"][2]["contents"][1]
         self.assertEqual(formal_number["color"], "#E53935")
         self.assertNotIn("尚未確認趨勢，非正式買進訊號", encoded)
@@ -335,17 +367,21 @@ class ReportTests(unittest.TestCase):
         core_section = next(node for node in report_inner(long_flex["contents"])
                             if node.get("type") == "box"
                             and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
-        long_row = core_section["contents"][1]
-        self.assertTrue(long_row["contents"][0]["contents"][0]["wrap"])
+        long_row = core_section["contents"][2]
+        self.assertTrue(long_row["contents"][1]["contents"][0]["wrap"])
 
         normal = [{"stock_id": str(1000 + i), "name": f"名稱{i}",
                    "source": "FLOW", "bucket": "core",
                    "accepted_at": "2026-12-01T09:30:00+08:00", "change_pct": 1.0}
                   for i in range(30)]
         normal_flex = build_report_flex("2026-12-01", "10:30:00", 30, normal, 0)
-        bubble_size = len(json.dumps(normal_flex["contents"], ensure_ascii=False,
-                                     separators=(",", ":")).encode("utf-8"))
-        self.assertLessEqual(bubble_size, 30000)
+        bubbles = (normal_flex["contents"]["contents"]
+                   if normal_flex["contents"]["type"] == "carousel"
+                   else [normal_flex["contents"]])
+        for bubble in bubbles:
+            bubble_size = len(json.dumps(bubble, ensure_ascii=False,
+                                         separators=(",", ":")).encode("utf-8"))
+            self.assertLessEqual(bubble_size, 30000)
 
     def test_stock_list_over_flex_component_limit_fails_closed(self):
         active = [{"stock_id": str(10000 + i), "name": f"壓力測試{i}",
@@ -358,8 +394,8 @@ class ReportTests(unittest.TestCase):
                         if node.get("type") == "box"
                         and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
             self.assertLessEqual(len(core["contents"]), 50)
-            stock_ids.extend(row["contents"][0]["contents"][0]["text"].split()[0]
-                             for row in core["contents"][1:])
+            stock_ids.extend(row["contents"][1]["contents"][1]["text"].split(" · ")[0]
+                             for row in core_stock_rows(core))
         self.assertEqual(len(stock_ids), 50)
 
     def test_flex_bubble_byte_limit_fails_closed(self):
@@ -394,7 +430,7 @@ class ReportTests(unittest.TestCase):
         for change, text, color in expected:
             row = _stock_row({"stock_id": "0001", "name": "測試", "source": "FLOW",
                               "accepted_at": None, "change_pct": change})
-            price = row["contents"][1]["contents"][0]
+            price = row["contents"][2]["contents"][0]
             self.assertEqual((price["text"], price["color"], price["weight"]),
                              (text, color, "bold"))
 
@@ -410,8 +446,31 @@ class ReportTests(unittest.TestCase):
         self.assertAlmostEqual(active[0]["change_pct"], (10 / 9.5 - 1) * 100)
         flex = build_report_flex("2026-12-01", "10:30", 10, active, 0)
         encoded = json.dumps(flex, ensure_ascii=False)
-        self.assertIn("🕒 10:02", encoded)
-        self.assertNotIn("🕒 10:30", encoded)
+        self.assertIn("10:02", encoded)
+        self.assertNotIn("🕒", encoded)
+        core = next(node for node in report_inner(flex["contents"])
+                    if node.get("type") == "box"
+                    and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
+        self.assertEqual(core_stock_rows(core)[0]["contents"][0]["contents"][0]["text"], "10:02")
+
+    def test_core_rows_sort_by_first_received_then_stock_id_unknown_last(self):
+        active = [
+            {"stock_id": "3000", "name": "後到", "source": "FLOW", "bucket": "core",
+             "accepted_at": "2026-12-01T09:10:00+08:00"},
+            {"stock_id": "2330", "name": "同時乙", "source": "SURGE", "bucket": "core",
+             "accepted_at": "2026-12-01T09:05:00+08:00"},
+            {"stock_id": "1101", "name": "同時甲", "source": "FLOW", "bucket": "core",
+             "accepted_at": "2026-12-01T09:05:00+08:00"},
+            {"stock_id": "0050", "name": "時間未知", "source": "SURGE", "bucket": "core",
+             "accepted_at": None},
+        ]
+        flex = build_report_flex("2026-12-01", "10:30", 4, active, 0)
+        core = next(node for node in report_inner(flex["contents"])
+                    if node.get("type") == "box"
+                    and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
+        displayed = [node["contents"][1]["contents"][1]["text"].split(" · ")[0]
+                     for node in core_stock_rows(core)]
+        self.assertEqual(displayed, ["1101", "2330", "3000", "0050"])
 
 
 if __name__ == "__main__":
