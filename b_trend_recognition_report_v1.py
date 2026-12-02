@@ -211,6 +211,7 @@ def build_report_flex(day, report_time, cumulative_count, active, formal_signal_
     contents.extend([
         {"type": "separator", "margin": "md"},
         _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
+        _text("四項優勢為盤中估算", size="xxs", color="#83958A"),
     ])
     if len(contents) > 50:
         raise ValueError("active stock list exceeds LINE Flex bubble component limit")
