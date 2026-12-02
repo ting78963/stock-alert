@@ -280,6 +280,7 @@ def build_report_flex(day, report_time, cumulative_count, active, formal_signal_
         _text("個股時間為B首次接收時間", size="xxs", color="#83958A"),
         _text("四項優勢及漲幅為盤中估算", size="xxs", color="#83958A"),
         _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
+        _text("四項優勢為盤中估算", size="xxs", color="#83958A"),
     ])
     if len(contents) > 50:
         raise ValueError("active stock list exceeds LINE Flex bubble component limit")
@@ -390,5 +391,4 @@ def dispatch_due_reports(state_root, day, *, now, runners, formal_signal_count,
             # after LINE accepted the request; do not retry this milestone.
             _set_status(path, day, threshold, "UNKNOWN",
                         type(exc).__name__, now)
-            outcomes.append({"threshold": int(threshold), "status": "UNKNOWN"})
-    return outcomes
+            outcomes.appe

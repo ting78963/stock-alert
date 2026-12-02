@@ -221,7 +221,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn("尚未確認趨勢，非正式買進訊號", encoded)
         self.assertIn("個股時間為B首次接收時間", encoded)
         self.assertIn("四項優勢及漲幅為盤中估算", encoded)
-        self.assertNotIn("四項優勢為盤中估算", encoded)
+        self.assertEqual(flex["contents"]["body"]["contents"][-1]["text"], "四項優勢為盤中估算")
 
     def test_report_only_evaluates_when_milestone_is_due(self):
         with tempfile.TemporaryDirectory() as root:
@@ -364,5 +364,4 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("B首次接收時間 10:30", encoded)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __nam
