@@ -22,6 +22,12 @@ import production_worker_v2_shared_ws as worker
 TPE = ZoneInfo("Asia/Taipei")
 
 
+def report_inner(bubble):
+    """The full-width header is followed by the padded report content box."""
+    body = bubble["body"]
+    return body["contents"][1]["contents"]
+
+
 class FakeRunner:
     def __init__(self, sid, day="2026-12-01", source="FLOW", retired=False):
         self.lock = threading.RLock()
@@ -220,10 +226,9 @@ class ReportTests(unittest.TestCase):
         self.assertIn("辨識中", encoded)
         self.assertIn("目前無符合四項優勢股票", encoded)
         self.assertIn("資料待確認｜0檔", encoded)
-        self.assertIn("尚未確認趨勢，非正式買進訊號", encoded)
         self.assertIn("個股時間為B首次接收時間", encoded)
-        self.assertIn("四項優勢為盤中估算", encoded)
-        self.assertNotIn("四項優勢及漲幅為盤中估算", encoded)
+        self.assertIn("四項優勢及漲幅為盤中估算", encoded)
+        self.assertNotIn("尚未確認趨勢，非正式買進訊號", encoded)
 
     def test_report_only_evaluates_when_milestone_is_due(self):
         with tempfile.TemporaryDirectory() as root:
@@ -289,14 +294,27 @@ class ReportTests(unittest.TestCase):
         encoded = json.dumps(flex, ensure_ascii=False)
         for expected in ("◉ B TREND MONITOR", "趨勢辨識報告", "2026-12-01", "10:30",
                          "累計接收", "辨識中", "已發訊號", "10", "2",
-                         "2330 台積電", "B首次接收時間 10:06", "SURGE", "+1.23%",
+                         "2330 台積電", "🕒 10:06", "SURGE", "+1.23%",
                          "一般辨識中｜0檔", "資料待確認｜0檔",
-                         "個股時間為B首次接收時間", "四項優勢為盤中估算"):
+                         "個股時間為B首次接收時間", "四項優勢及漲幅為盤中估算"):
             self.assertIn(expected, encoded)
         header = flex["contents"]["body"]["contents"][0]
         self.assertEqual(header["backgroundColor"], "#243D56")
         self.assertEqual(header["contents"][2]["contents"][1]["size"], "xxl")
         self.assertEqual(flex["contents"]["body"]["backgroundColor"], "#FFFFFF")
+        self.assertEqual(flex["contents"]["body"]["paddingAll"], "none")
+        inner = report_inner(flex["contents"])
+        row = inner[2]["contents"][1]
+        received = row["contents"][0]["contents"][1]["contents"][0]
+        self.assertEqual((received["text"], received["size"], received["weight"],
+                          received["wrap"], received["flex"]),
+                         ("🕒 10:06", "md", "bold", False, 0))
+        source = row["contents"][0]["contents"][1]["contents"][1]
+        self.assertEqual((source["text"], source["size"], source["color"], source["wrap"]),
+                         ("SURGE", "xs", "#8A8A8A", False))
+        formal_number = inner[0]["contents"][2]["contents"][1]
+        self.assertEqual(formal_number["color"], "#E53935")
+        self.assertNotIn("尚未確認趨勢，非正式買進訊號", encoded)
 
     def test_large_list_at_flex_box_limit_and_long_name_wrap(self):
         active = [{"stock_id": str(1000 + i), "name": f"測試名稱{i}",
@@ -314,7 +332,7 @@ class ReportTests(unittest.TestCase):
                       "source": "FLOW", "bucket": "core",
                       "accepted_at": None, "change_pct": None}]
         long_flex = build_report_flex("2026-12-01", "10:30:00", 1, long_name, 0)
-        core_section = next(node for node in long_flex["contents"]["body"]["contents"]
+        core_section = next(node for node in report_inner(long_flex["contents"])
                             if node.get("type") == "box"
                             and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
         long_row = core_section["contents"][1]
@@ -336,7 +354,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(flex["contents"]["type"], "carousel")
         stock_ids = []
         for bubble in flex["contents"]["contents"]:
-            core = next(node for node in bubble["body"]["contents"]
+            core = next(node for node in report_inner(bubble)
                         if node.get("type") == "box"
                         and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
             self.assertLessEqual(len(core["contents"]), 50)
@@ -392,8 +410,8 @@ class ReportTests(unittest.TestCase):
         self.assertAlmostEqual(active[0]["change_pct"], (10 / 9.5 - 1) * 100)
         flex = build_report_flex("2026-12-01", "10:30", 10, active, 0)
         encoded = json.dumps(flex, ensure_ascii=False)
-        self.assertIn("B首次接收時間 10:02", encoded)
-        self.assertNotIn("B首次接收時間 10:30", encoded)
+        self.assertIn("🕒 10:02", encoded)
+        self.assertNotIn("🕒 10:30", encoded)
 
 
 if __name__ == "__main__":
