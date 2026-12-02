@@ -128,6 +128,28 @@ class WorkerHookTests(unittest.TestCase):
         record.assert_called_once()
         self.assertEqual(record.call_args.args[0]["source"], "SURGE")
 
+    def test_worker_vcp_receipt_is_counted_only_after_success_and_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            payload = {"stock_id": "3141", "date": "2026-12-01",
+                       "discovered_at": "10:01:00", "name": "VCP測試", "source": "VCP",
+                       "vcp": {"pivot": 100, "price": 101, "volume_zhang": 800,
+                               "recognition_time": "10:01:00"}}
+
+            def accept(event, sent):
+                sent[event["date"] + "|" + event["stock_id"]] = True
+                return True
+
+            with mock.patch.object(worker, "STATE_ROOT", Path(root)), \
+                 mock.patch.object(worker, "LINE_SEND", True), \
+                 mock.patch("a_vcp_line_notify_v1.notify_once", side_effect=accept), \
+                 mock.patch.object(worker, "_record_b_trend_acceptance") as record:
+                first = worker.launch_b(payload)
+                duplicate = worker.launch_b(payload)
+            self.assertTrue(first["vcp_flex_sent"])
+            self.assertTrue(duplicate["duplicate"])
+            record.assert_called_once()
+            self.assertEqual(record.call_args.args[0]["source"], "VCP")
+
     def test_http_reply_is_flushed_before_report_dispatch(self):
         handler = object.__new__(worker.Handler)
         handler.path = "/discovery"
