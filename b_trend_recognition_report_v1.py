@@ -233,9 +233,11 @@ def _stock_row(row):
             "contents": [
                 _text(stock_label, size="sm", color="#222222", weight="bold"),
                 {"type": "box", "layout": "baseline", "spacing": "sm", "contents": [
-                    _text(f"🕒 B首次接收時間 {_display_time(row.get('accepted_at'))}",
-                          size="md", color="#243D56", weight="bold"),
-                    _text(source, size="xs", color="#8A8A8A"),
+                    {**_text(f"🕒 {_display_time(row.get('accepted_at'))}",
+                             size="md", color="#243D56", weight="bold"),
+                     "wrap": False, "flex": 0},
+                    {**_text(source, size="xs", color="#8A8A8A"),
+                     "wrap": False, "flex": 0},
                 ]},
             ]}
     right = {"type": "box", "layout": "vertical", "flex": 0,
@@ -259,7 +261,7 @@ def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
     ]}
     stats = {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
         _stat("累計接收", cumulative_count), _stat("辨識中", active_count),
-        _stat("已發訊號", formal_signal_count),
+        _stat("已發訊號", formal_signal_count, value_color="#E53935"),
     ]}
     core_section = [_text(f"💎 四項優勢｜{core_total}檔", size="sm",
                           color="#D98B13", weight="bold")]
@@ -269,7 +271,7 @@ def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
         core_section.append(_text("目前無符合四項優勢股票", size="sm", color="#888888"))
     if len(core_section) > 50:
         raise ValueError("core list exceeds Flex component limit")
-    contents = [header, stats, {"type": "separator", "margin": "md"},
+    contents = [stats, {"type": "separator", "margin": "md"},
                 {"type": "box", "layout": "vertical", "spacing": "sm",
                  "contents": core_section},
                 _text(f"一般辨識中｜{general_count}檔", size="sm", color="#222222"),
@@ -277,15 +279,16 @@ def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
     contents.extend([
         {"type": "separator", "margin": "md"},
         _text("個股時間為B首次接收時間", size="xxs", color="#83958A"),
-        _text("四項優勢為盤中估算", size="xxs", color="#83958A"),
-        _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
+        _text("四項優勢及漲幅為盤中估算", size="xxs", color="#83958A"),
     ])
     if len(contents) > 50:
         raise ValueError("report exceeds Flex bubble component limit")
+    inner = {"type": "box", "layout": "vertical", "paddingAll": "lg",
+             "spacing": "xs", "backgroundColor": "#FFFFFF", "contents": contents}
     bubble = {"type": "bubble", "size": "mega",
               "body": {"type": "box", "layout": "vertical",
-                       "paddingAll": "lg", "spacing": "xs",
-                       "backgroundColor": "#FFFFFF", "contents": contents}}
+                       "paddingAll": "none", "spacing": "none",
+                       "backgroundColor": "#FFFFFF", "contents": [header, inner]}}
     bubble_bytes = len(json.dumps(bubble, ensure_ascii=False,
                                   separators=(",", ":")).encode("utf-8"))
     if bubble_bytes > MAX_BUBBLE_BYTES:
@@ -331,10 +334,10 @@ def build_report_flex(day, report_time, cumulative_count, active, formal_signal_
             "contents": contents}
 
 
-def _stat(label, value):
+def _stat(label, value, value_color="#243D56"):
     return {"type": "box", "layout": "vertical", "flex": 1,
             "contents": [_text(label, size="xs", color="#667085"),
-                         _text(f"{int(value)}", size="xxl", color="#243D56", weight="bold")]}
+                         _text(f"{int(value)}", size="xxl", color=value_color, weight="bold")]}
 
 
 def send_report_flex(flex, retry_key, *, sender=None):
