@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
 ENDPOINT = "https://api.line.me/v2/bot/message/push"
+MAX_BUBBLE_BYTES = 30_000  # Conservative interpretation of LINE's 30 KB bubble limit.
 _LOCK = threading.RLock()
 
 
@@ -127,8 +128,9 @@ def _classify_quality(result):
     return "core" if result.get("core") is True else "general"
 
 
-def classify_active_runners(runners, day, quality_evaluator):
+def classify_active_runners(runners, day, quality_evaluator, accepted=None):
     """Evaluate only live B runners, one at a time, retaining no indicator cache."""
+    accepted = accepted if isinstance(accepted, dict) else {}
     output = []
     for sid, runner in runners:
         try:
@@ -143,83 +145,160 @@ def classify_active_runners(runners, day, quality_evaluator):
                 )]
                 name = str(getattr(runner, "stock_name", "") or sid)
                 source = str(getattr(runner, "recognition_source", "") or "未記錄")
+            receipt = accepted.get(str(sid).zfill(4), {})
+            if isinstance(receipt, dict):
+                name = str(receipt.get("name") or name)
+                source = str(receipt.get("source") or source)
+                accepted_at = receipt.get("accepted_at")
+            else:
+                accepted_at = None
             if not minute_rows:
                 bucket = "unknown"
+                change_pct = None
             else:
                 latest = str(minute_rows[-1].get("minute", ""))[:5]
                 try:
                     quality = quality_evaluator(str(sid).zfill(4), str(day)[:10],
                                                 minute_rows, latest + ":59")
                     bucket = _classify_quality(quality)
+                    change_pct = _change_pct(minute_rows, quality)
                 except Exception:
                     bucket = "unknown"
+                    change_pct = None
             output.append({"stock_id": str(sid).zfill(4), "name": name,
-                           "source": source, "bucket": bucket})
+                           "source": source, "bucket": bucket,
+                           "accepted_at": accepted_at,
+                           "change_pct": change_pct})
             del minute_rows
         except Exception:
             # Report-only failure is fail-open for the existing B recognition.
             output.append({"stock_id": str(sid).zfill(4), "name": str(sid),
-                           "source": "未記錄", "bucket": "unknown"})
+                           "source": "未記錄", "bucket": "unknown",
+                           "accepted_at": None, "change_pct": None})
     return output
 
 
-def _text(text, *, size="sm", color="#333333", weight=None, wrap=True):
+def _text(text, *, size="sm", color="#333333", weight=None, wrap=True, align=None):
     item = {"type": "text", "text": str(text), "size": size, "color": color,
             "wrap": wrap, "margin": "sm"}
     if weight:
         item["weight"] = weight
+    if align:
+        item["align"] = align
     return item
 
 
-def _chunks(lines, limit=1700):
-    if not lines:
-        return ["0檔"]
-    chunks, current = [], ""
-    for line in lines:
-        candidate = line if not current else current + "\n" + line
-        if len(candidate) > limit and current:
-            chunks.append(current)
-            current = line
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
-    return chunks
+def _change_pct(minute_rows, quality):
+    if not minute_rows or not isinstance(quality, dict):
+        return None
+    try:
+        last = float(minute_rows[-1].get("close"))
+        previous = float(quality.get("previous_close"))
+        if last <= 0 or previous <= 0:
+            return None
+        return (last / previous - 1) * 100
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _display_time(value):
+    if not isinstance(value, str) or not value:
+        return "—"
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=TPE)
+        return parsed.astimezone(TPE).strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _stock_row(row):
+    sid = str(row.get("stock_id") or "")
+    name = str(row.get("name") or sid)
+    stock_label = f"{sid} {name}"
+    if len(stock_label) > 2000:
+        raise ValueError("stock text exceeds LINE Flex text limit")
+    change = row.get("change_pct")
+    if isinstance(change, (int, float)):
+        pct = f"{change:+.2f}%" if change else "0.00%"
+        color = "#E53935" if change > 0 else "#2E9E55" if change < 0 else "#8A8A8A"
+    else:
+        pct, color = "—", "#8A8A8A"
+    source = str(row.get("source") or "未記錄")
+    if len(source) > 2000:
+        raise ValueError("stock text exceeds LINE Flex text limit")
+    left = {"type": "box", "layout": "vertical", "flex": 1,
+            "contents": [
+                _text(stock_label, size="sm", color="#222222", weight="bold"),
+                {"type": "box", "layout": "baseline", "spacing": "sm", "contents": [
+                    _text(f"🕒 B首次接收時間 {_display_time(row.get('accepted_at'))}",
+                          size="md", color="#243D56", weight="bold"),
+                    _text(source, size="xs", color="#8A8A8A"),
+                ]},
+            ]}
+    right = {"type": "box", "layout": "vertical", "flex": 0,
+             "justifyContent": "center", "alignItems": "flex-end",
+             "contents": [_text(pct, size="lg", color=color, weight="bold", align="end")]}
+    return {"type": "box", "layout": "horizontal", "spacing": "md",
+            "alignItems": "center", "contents": [left, right]}
 
 
 def build_report_flex(day, report_time, cumulative_count, active, formal_signal_count):
     groups = (
         ("core", "💎 四項優勢"),
         ("general", "一般辨識中"),
-        ("unknown", "資料不足／待確認"),
+        ("unknown", "資料待確認"),
     )
-    contents = [
-        _text("🔍 B 趨勢辨識報告", size="lg", color="#173C32", weight="bold"),
-        _text(f"報告日期及時間：{str(day)[:10]} {str(report_time)[:5]}", size="xs", color="#61786B"),
-        _text(f"累計接收股票：{int(cumulative_count)}檔"),
-        _text(f"目前正在辨識：{len(active)}檔"),
-        _text(f"已發送正式訊號：{int(formal_signal_count)}檔"),
-        {"type": "separator", "margin": "md"},
-    ]
+    header = {"type": "box", "layout": "vertical", "backgroundColor": "#243D56",
+              "paddingAll": "lg", "spacing": "xs", "contents": [
+        _text("◉ B TREND MONITOR", size="lg", color="#FFFFFF", weight="bold"),
+        _text("趨勢辨識報告", size="sm", color="#FFFFFF"),
+        {"type": "box", "layout": "horizontal", "justifyContent": "space-between",
+         "alignItems": "center", "contents": [
+             _text(str(day)[:10], size="sm", color="#FFFFFF"),
+             _text(str(report_time)[:5], size="xxl", color="#FFFFFF", weight="bold", align="end"),
+         ]},
+    ]}
+    stats = {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
+        _stat("累計接收", cumulative_count), _stat("辨識中", len(active)),
+        _stat("已發訊號", formal_signal_count),
+    ]}
+    contents = [header, stats, {"type": "separator", "margin": "md"}]
     for bucket, title in groups:
         rows = sorted((row for row in active if row.get("bucket") == bucket),
                       key=lambda row: row.get("stock_id", ""))
-        contents.append(_text(f"{title}｜{len(rows)}檔", size="sm", color="#173C32", weight="bold"))
-        lines = [f"{row.get('stock_id', '')} {row.get('name') or row.get('stock_id', '')}｜{row.get('source') or '未記錄'}"
-                 for row in rows]
-        contents.extend(_text(chunk, size="xs", color="#555555") for chunk in _chunks(lines))
+        title_color = {"core": "#D98B13", "general": "#222222", "unknown": "#888888"}[bucket]
+        section = [_text(f"{title}｜{len(rows)}檔", size="sm", color=title_color, weight="bold")]
+        section.extend(_stock_row(row) for row in rows)
+        if len(section) > 50:
+            raise ValueError("active stock list exceeds LINE Flex component limit")
+        contents.append({"type": "box", "layout": "vertical", "spacing": "sm",
+                         "contents": section})
     contents.extend([
         {"type": "separator", "margin": "md"},
+        _text("個股時間為B首次接收時間", size="xxs", color="#83958A"),
+        _text("四項優勢及漲幅為盤中估算", size="xxs", color="#83958A"),
         _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
-        _text("四項優勢為盤中估算", size="xxs", color="#83958A"),
     ])
     if len(contents) > 50:
         raise ValueError("active stock list exceeds LINE Flex bubble component limit")
-    return {"type": "flex", "altText": f"B 趨勢辨識報告｜{day}｜累計 {cumulative_count} 檔"[:400],
-            "contents": {"type": "bubble", "size": "mega",
-                         "body": {"type": "box", "layout": "vertical",
-                                  "paddingAll": "lg", "spacing": "xs",
-                                  "contents": contents}}}
+    bubble = {"type": "bubble", "size": "mega",
+              "body": {"type": "box", "layout": "vertical",
+                       "paddingAll": "lg", "spacing": "xs",
+                       "backgroundColor": "#FFFFFF", "contents": contents}}
+    bubble_bytes = len(json.dumps(bubble, ensure_ascii=False,
+                                  separators=(",", ":")).encode("utf-8"))
+    if bubble_bytes > MAX_BUBBLE_BYTES:
+        raise ValueError("active stock list exceeds LINE Flex bubble byte limit")
+    return {"type": "flex", "altText": f"◉ B TREND MONITOR｜{day}｜累計 {cumulative_count} 檔"[:400],
+            "contents": bubble}
+
+
+def _stat(label, value):
+    return {"type": "box", "layout": "vertical", "flex": 1,
+            "contents": [_text(label, size="xs", color="#667085"),
+                         _text(f"{int(value)}", size="xxl", color="#243D56", weight="bold")]}
 
 
 def send_report_flex(flex, retry_key, *, sender=None):
@@ -256,7 +335,7 @@ def _claim_next(path, day, now):
         milestone["status"] = "ATTEMPTING"
         milestone["attempted_at"] = now.astimezone(TPE).isoformat(timespec="seconds")
         _write_state(path, state)
-        return key, milestone["retry_key"], len(state["accepted"])
+        return key, milestone["retry_key"], len(state["accepted"]), dict(state["accepted"])
 
 
 def _set_status(path, day, key, status, detail=None, now=None):
@@ -286,7 +365,7 @@ def dispatch_due_reports(state_root, day, *, now, runners, formal_signal_count,
         item = _claim_next(path, day, now)
         if item is None:
             break
-        threshold, retry_key, cumulative = item
+        threshold, retry_key, cumulative, accepted = item
         if not line_enabled:
             _set_status(path, day, threshold, "SKIPPED_LINE_DISABLED",
                         "TREND_LINE_SEND disabled", now)
@@ -297,7 +376,7 @@ def dispatch_due_reports(state_root, day, *, now, runners, formal_signal_count,
             outcomes.append({"threshold": int(threshold), "status": "SUPPRESSED_OUTSIDE_SESSION"})
             continue
         try:
-            active = classify_active_runners(runners, day, quality_evaluator)
+            active = classify_active_runners(runners, day, quality_evaluator, accepted)
             flex = build_report_flex(day, now.strftime("%H:%M:%S"), cumulative,
                                      active, formal_signal_count)
             send_report_flex(flex, retry_key, sender=sender)
@@ -313,4 +392,3 @@ def dispatch_due_reports(state_root, day, *, now, runners, formal_signal_count,
                         type(exc).__name__, now)
             outcomes.append({"threshold": int(threshold), "status": "UNKNOWN"})
     return outcomes
-

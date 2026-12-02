@@ -116,7 +116,9 @@ def _trend_report_seed_records(day,exclude_sid=None):
                     event=json.loads(event_path.read_text(encoding="utf-8"))
                     name=event.get("stock_name") or event.get("name") or name
                     source=event.get("recognition_source") or source
-                    accepted_at=event.get("discovered_at") or accepted_at
+                    # A's discovered_at is not the B first-received timestamp.
+                    # Legacy evidence without a Worker receipt time displays as unknown.
+                    accepted_at=None
                 except Exception:pass
             add(sid,name,source,"legacy_runner_files",accepted_at)
     vcp_path=STATE_ROOT/"vcp_b_line"/f"{day}.json"
@@ -130,14 +132,14 @@ def _trend_report_seed_records(day,exclude_sid=None):
             print(f"[B TREND REPORT] legacy VCP receipt unavailable: {type(exc).__name__}",flush=True)
     return list(found.values())
 
-def _record_b_trend_acceptance(payload,*,exclude_sid=None):
+def _record_b_trend_acceptance(payload,*,exclude_sid=None,received_at=None):
     day=str(payload["date"])[:10];sid=str(payload["stock_id"]).zfill(4)
     try:
         from b_trend_recognition_report_v1 import record_acceptance,_day_state_path
         path=_day_state_path(STATE_ROOT,day)
         seed=() if path.exists() else _trend_report_seed_records(day,exclude_sid=exclude_sid)
         result=record_acceptance(STATE_ROOT,day,sid,payload.get("name") or payload.get("stock_name") or sid,
-                                 payload.get("source"),now=now_tpe(),seed_records=seed)
+                                 payload.get("source"),now=received_at or now_tpe(),seed_records=seed)
         if result.get("milestone"):
             print(f"[B TREND REPORT] threshold={result['milestone']} durable READY",flush=True)
     except Exception as exc:
@@ -149,7 +151,11 @@ def _trend_report_quality(symbol,day,minute_rows,cutoff):
     from line_quality_hint_v1 import assess_quality
     history=completed_daily_rows(symbol,day)
     if history is None:return {"status":"UNKNOWN","reason":"daily_history_unavailable"}
-    return assess_quality(history,minute_rows,day,cutoff)
+    result=assess_quality(history,minute_rows,day,cutoff)
+    if isinstance(result,dict) and history:
+        try:result["previous_close"]=float(history[-1]["close"])
+        except (KeyError,TypeError,ValueError,IndexError):pass
+    return result
 
 def _dispatch_b_trend_report(day):
     try:
@@ -216,7 +222,7 @@ def worker_loop(k,r,q):
         finally:
             q.task_done()
 
-def launch_vcp_flex(payload, dry_run=False):
+def launch_vcp_flex(payload, dry_run=False, received_at=None):
     """Independent VCP notification: no ABC runner, shared WS or F14 claim."""
     from a_vcp_line_notify_v1 import notify_once
     sid=str(payload["stock_id"]).zfill(4)
@@ -255,16 +261,16 @@ def launch_vcp_flex(payload, dry_run=False):
         if not notify_once(event,sent):
             raise RuntimeError("VCP notification not sent")
         _atomic_json(path,sent)
-        _record_b_trend_acceptance({"stock_id":sid,"date":day,"name":event["name"],"source":"VCP"},exclude_sid=sid)
+        _record_b_trend_acceptance({"stock_id":sid,"date":day,"name":event["name"],"source":"VCP"},exclude_sid=sid,received_at=received_at)
     print(f"[B VCP FLEX SENT] {k}",flush=True)
     return {"ok":True,"key":k,"launched":True,"vcp_flex_sent":True}
 
-def launch_b(payload,dry_run=False):
+def launch_b(payload,dry_run=False,received_at=None):
     for x in ("stock_id","date","discovered_at"):
         if not payload.get(x): raise ValueError("missing: "+x)
     sid=str(payload["stock_id"]).zfill(4); day=str(payload["date"])[:10]; disc=str(payload["discovered_at"]); stock_name=str(payload.get("name") or payload.get("stock_name") or "").strip(); k=key(day,sid)
     if str(payload.get("source") or "").upper()=="VCP":
-        return launch_vcp_flex(payload,dry_run)
+        return launch_vcp_flex(payload,dry_run,received_at)
     f14_ensure_day(day)
     with _lock:
         if not dry_run and b_time_expired():
@@ -297,7 +303,8 @@ def launch_b(payload,dry_run=False):
         subscribe_symbol(sid)
         print(f"[B START] {k} shared-WS LINE={'ON' if LINE_SEND else 'DRY'}",flush=True)
         _record_b_trend_acceptance({"stock_id":sid,"date":day,"name":stock_name or sid,
-                                    "source":str(payload.get("source") or "未記錄")},exclude_sid=sid)
+                                    "source":str(payload.get("source") or "未記錄")},exclude_sid=sid,
+                                   received_at=received_at)
         return {"ok":True,"duplicate":False,"launched":True,"key":k,"shared_ws":True}
     except BaseException:
         with _lock:_launching.discard(k)
@@ -422,12 +429,13 @@ class Handler(BaseHTTPRequestHandler):
         b=json.dumps(o,ensure_ascii=False).encode();self.send_response(n);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
     def do_POST(self):
         if self.path!="/discovery":return self.sendj(404,{"ok":False})
+        received_at=now_tpe()
         # Keep launch failure separate from response-socket failure. Once
         # launch_b() returns, B has already been created/subscribed; a caller
         # disconnect while writing HTTP 200 must not be mislabeled fail-closed.
         try:
             n=int(self.headers.get("Content-Length","0"))
-            result=launch_b(json.loads(self.rfile.read(n)))
+            result=launch_b(json.loads(self.rfile.read(n)),received_at=received_at)
         except BaseException as e:
             print(f"[BRIDGE FAIL CLOSED] {type(e).__name__}: {e}",flush=True)
             try:self.sendj(400,{"ok":False,"error":f"{type(e).__name__}: {e}"})
@@ -915,4 +923,3 @@ def main():
         rc=p.wait();print(f"[A EXIT] rc={rc}; restart in 10s",flush=True);time.sleep(10)
 
 if __name__=="__main__":main()
-
