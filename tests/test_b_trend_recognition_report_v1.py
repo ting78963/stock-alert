@@ -334,7 +334,7 @@ class ReportTests(unittest.TestCase):
                          ("2330 · SURGE", "sm", "#626873", "bold", False))
         self.assertEqual((percent_col["width"], percent_col["alignItems"],
                           percent_col["contents"][0]["size"], percent_col["contents"][0]["align"]),
-                         ("72px", "flex-end", "lg", "end"))
+                         ("72px", "flex-end", "md", "end"))
         two_rows = build_report_flex("2026-12-01", "10:30:00", 10,
                                      active + [{"stock_id": "2317", "name": "鴻海",
                                                 "source": "FLOW", "bucket": "core",
@@ -426,13 +426,18 @@ class ReportTests(unittest.TestCase):
 
     def test_change_percent_colors_and_missing_fields(self):
         expected = ((2.345, "+2.35%", "#E53935"), (-1.2, "-1.20%", "#2E9E55"),
-                    (0, "0.00%", "#8A8A8A"), (None, "—", "#8A8A8A"))
+                    (0, "0.00%", "#8A8A8A"), (None, "—", "#8A8A8A"),
+                    (4.25, "+4.25%", "#E53935"), (9.99, "+9.99%", "#E53935"),
+                    (10.0, "+10.00%", "#E53935"), (-10.0, "-10.00%", "#2E9E55"))
         for change, text, color in expected:
             row = _stock_row({"stock_id": "0001", "name": "測試", "source": "FLOW",
                               "accepted_at": None, "change_pct": change})
             price = row["contents"][2]["contents"][0]
             self.assertEqual((price["text"], price["color"], price["weight"]),
                              (text, color, "bold"))
+            self.assertEqual((price["size"], price["wrap"], row["contents"][2]["width"],
+                              row["contents"][2]["alignItems"], price["align"]),
+                             ("md", False, "72px", "flex-end", "end"))
 
     def test_receive_time_is_not_report_time_and_change_uses_prior_close(self):
         runner = FakeRunner("2330")
