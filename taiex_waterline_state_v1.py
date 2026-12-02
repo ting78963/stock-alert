@@ -88,6 +88,7 @@ def _apply_one(observations, include_history=True):
     pending_up = None  # {lines: set, count, required}
     long_restricted = False
     long_recovery_days = 0
+    pending_long_release = False
     previous_date = None
 
     def record(item):
@@ -173,6 +174,7 @@ def _apply_one(observations, include_history=True):
         if long_break:
             long_restricted = True
             long_recovery_days = 0
+            pending_long_release = False
             if target > 30:
                 target = 30
                 reasons.append("日100MA或週20MA跌破，立即限制30%")
@@ -187,6 +189,15 @@ def _apply_one(observations, include_history=True):
                 long_restricted = False
                 long_release_today = True
                 reasons.append("日100MA及週20MA連續3個有效交易日站穩")
+
+        # A short-line break on the release date has priority over an increase.
+        # Keep the long-cap release pending until the short-line confirmation is
+        # resolved, then rebase to the now-unrestricted baseline instead of
+        # leaving the target permanently at the old 30% cap.
+        if long_release_today and (
+                down_crosses.intersection(SHORT_LINES)
+                or set(pending_down).intersection(SHORT_LINES)):
+            pending_long_release = True
 
         immediate_down = short_multi_down or old_pending_plus_new
         confirmed_down = {k for k, count in pending_down.items() if count >= 2}
@@ -264,6 +275,12 @@ def _apply_one(observations, include_history=True):
             target = desired
             reasons.append("長期風控解除，回到當日基準水位")
             adjusted_lines.extend(LONG_LINES)
+        if (pending_long_release and not long_restricted and not down_crosses
+                and not pending_down and pending_up is None):
+            if target != desired:
+                target = desired
+                reasons.append("長期風控解除後，短線事件確認完成，恢復基準水位")
+            pending_long_release = False
         if long_restricted:
             target = min(target, 30)
 

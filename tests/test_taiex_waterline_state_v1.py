@@ -73,6 +73,24 @@ class WaterlineStateTests(unittest.TestCase):
         self.assertEqual([x["target"] for x in history], [80, 30, 30, 30, 30, 80])
         self.assertEqual(history[-2]["long_recovery_days"], 2)
 
+    def test_single_short_break_on_long_release_waits_two_days_then_rebases(self):
+        states = [ALL, ALL - {"week20"}, ALL, ALL,
+                  ALL - {5}, ALL - {5}, ALL - {5}]
+        history = replay(states)["history"]
+        self.assertEqual([x["target"] for x in history], [80, 30, 30, 30, 30, 70, 70])
+        self.assertFalse(history[4]["long_restricted"])
+        self.assertEqual(history[4]["pending_down"], [5])
+        self.assertIn("短線事件確認完成", history[5]["reason"])
+
+    def test_multi_short_break_on_long_release_keeps_risk_day_then_rebases(self):
+        states = [ALL, ALL - {"week20"}, ALL, ALL,
+                  ALL - {5, 10}, ALL - {5, 10}]
+        history = replay(states)["history"]
+        self.assertEqual([x["target"] for x in history], [80, 30, 30, 30, 30, 50])
+        self.assertFalse(history[4]["long_restricted"])
+        self.assertEqual(history[4]["pending_down"], [])
+        self.assertIn("短線事件確認完成", history[5]["reason"])
+
     def test_single_5ma_recovery_never_adds(self):
         history = replay([ALL - {5}, ALL, ALL, ALL])["history"]
         self.assertEqual([x["target"] for x in history], [70, 70, 70, 70])
