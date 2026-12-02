@@ -13,17 +13,53 @@ class OutlookTests(unittest.TestCase):
     def test_insufficient(self):
         self.assertFalse(short_term_snapshot([100]*20)["levels"])
     def test_outlook(self):
-        for structure,tx,sox,fx,expected in [
-            ("偏多",1,1,-1,"多頭共振"),
-            ("偏多",-1,-1,1,"多頭結構下的短線回檔"),
-            ("偏空",1,1,-1,"空頭結構下的短線反彈"),
-            ("偏空",-1,-1,1,"空頭共振"),
-            ("偏多",1,-1,1,"偏多但仍須觀察"),
+        for structure,tx,sox,fx,ma_side,expected in [
+            ("偏多",1,1,-1,"below","多頭共振"),
+            ("偏空",-1,-1,1,"above","空頭共振"),
+            ("偏多",-1,-1,1,"above","多頭結構下的短線回檔"),
+            ("偏空",1,1,-1,"below","空頭結構下的短線反彈"),
+            ("偏多",1,-1,1,"above","偏多但仍須觀察"),
+            ("偏多",1,1,-1,"above","偏多但仍須觀察"),
         ]:
-            with self.subTest(expected=expected):
+            with self.subTest(expected=expected, ma_side=ma_side):
                 trend={"weekly":{"structure":structure},"daily":{"structure":structure}}
                 values={k:{"status":"close" if k=="sox" else "live","change":f"{v:+.2f}%"} for k,v in zip(("tx","sox","usdtwd"),(tx,sox,fx))}
+                values["usdtwd"]["trend"]={"ma5_vs_ma20":ma_side}
                 self.assertEqual(market_outlook(trend,values)[0],expected)
+
+    def test_fx_flat_ma_or_flat_daily_move_never_forms_resonance(self):
+        trend={"weekly":{"structure":"偏多"},"daily":{"structure":"偏多"}}
+        cases=[
+            ({"status":"live","change":"-0.02%","trend":{"ma5_vs_ma20":"equal"}},"台幣趨勢及當日變動形成同向共振。"),
+            ({"status":"live","change":"0.00%","trend":{"ma5_vs_ma20":"below"}},"台幣趨勢及當日變動形成同向共振。"),
+        ]
+        for fx_item, forbidden in cases:
+            values={"tx":{"status":"live","change":"+1%"},
+                    "sox":{"status":"close","change":"+1%"},
+                    "usdtwd":fx_item}
+            title, observation=market_outlook(trend,values)
+            self.assertEqual(title,"偏多但仍須觀察")
+            self.assertNotIn(forbidden,observation)
+
+    def test_fx_missing_or_stale_never_forms_resonance(self):
+        trend={"weekly":{"structure":"偏多"},"daily":{"structure":"偏多"}}
+        for fx_item in (None,{"status":"stale","change":"-0.02%","trend":{"ma5_vs_ma20":"below"}}):
+            values={"tx":{"status":"live","change":"+1%"},
+                    "sox":{"status":"close","change":"+1%"}}
+            if fx_item is not None:
+                values["usdtwd"]=fx_item
+            title, observation=market_outlook(trend,values)
+            self.assertEqual(title,"偏多但仍須觀察")
+            self.assertNotIn("形成同向共振",observation)
+
+    def test_futures_primary_outlook_is_preserved_when_taiex_disagrees(self):
+        trend={"weekly":{"structure":"偏多"},"daily":{"structure":"偏多"}}
+        values={"tx":{"status":"live","change":"-1%"},
+                "sox":{"status":"close","change":"-1%"},
+                "usdtwd":{"status":"live","change":"+0.02%",
+                          "trend":{"ma5_vs_ma20":"above"}}}
+        title,_=market_outlook(trend,values)
+        self.assertEqual(title,"多頭結構下的短線回檔")
     def test_missing_tx(self):
         self.assertEqual(market_outlook({}, {})[0],"今日方向待評估")
 
