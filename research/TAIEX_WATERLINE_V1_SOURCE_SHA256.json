@@ -1,0 +1,7 @@
+{
+  "research/taiex_waterline_research_v1.py": "3cd6c9ebd161ab08b4286db8b421c4ee657fc20660d566e37e8ebea08bf4094f",
+  "tests/test_taiex_waterline_research_v1.py": "cca7a7babc80f8f800e5a25251108772466a15425f16383a86c80be83ba9a8ec",
+  "taiex_market_history_v1.py (read-only dependency)": "432961c1d4bb80d81d52488b922608f26dd360284a28a2ea36d8cc6743b1077f",
+  "taiex_fugle_store_v1.py (read-only schema/path evidence)": "2f06bb941f827bd2ed321fc354595826a73f57f49be5214c2b61eee965e8c456"
+}
+
