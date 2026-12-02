@@ -9,6 +9,8 @@ ORANGE="#E67E22"
 GRAY="#8A8F98"
 RED="#DC2626"
 GREEN="#16A34A"
+WINE="#801B2B"
+WHITE="#FFFFFF"
 
 def _text(value,color=ORANGE):
     return {"type":"text","text":value,"size":"xs","weight":"bold",
@@ -89,7 +91,30 @@ def enrich_preview(base_flex,indicators):
     if lines:panels.append({"type":"box","layout":"vertical","margin":"lg","contents":lines})
     body[target:target]=panels
     quality=indicators.get("quality") if isinstance(indicators,dict) else None
-    if isinstance(quality,dict) and quality.get("status")=="EVALUATED" and quality.get("hint")=="six_advantage":
-        flex["contents"]["body"]["backgroundColor"]="#801B2B"
-        _special_palette(flex["contents"]["body"])
+    if isinstance(quality,dict) and quality.get("status")=="EVALUATED":
+        if quality.get("hint")=="six_advantage":
+            flex["contents"]["body"]["backgroundColor"]=WINE
+            _special_palette(flex["contents"]["body"])
+        elif quality.get("hint")=="core":
+            _split_core_card(flex)
     return flex
+
+def _split_core_card(flex):
+    card_body=flex["contents"]["body"]
+    contents=card_body["contents"]
+    stats_index=next((i for i,node in enumerate(contents)
+                      if node.get("type")=="box" and node.get("layout")=="horizontal"
+                      and any(child.get("type")=="box" and child.get("contents")
+                              and child["contents"][0].get("text")=="目標漲幅"
+                              for child in node.get("contents",[]))),None)
+    if stats_index is None:raise ValueError("existing statistics section not found")
+    upper,lower=contents[:stats_index],contents[stats_index:]
+    top={"type":"box","layout":"vertical","backgroundColor":WINE,
+         "paddingAll":"xl","contents":upper}
+    _special_palette(top)
+    bottom={"type":"box","layout":"vertical","backgroundColor":WHITE,
+            "paddingAll":"xl","contents":lower}
+    card_body["backgroundColor"]=WHITE
+    card_body["paddingAll"]="none"
+    card_body["spacing"]="none"
+    card_body["contents"]=[top,bottom]
