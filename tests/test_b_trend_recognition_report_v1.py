@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from b_trend_recognition_report_v1 import (
     _day_state_path,
+    _stock_row,
     build_report_flex,
     classify_active_runners,
     dispatch_due_reports,
@@ -217,11 +218,12 @@ class ReportTests(unittest.TestCase):
         self.assertIn("◉ B TREND MONITOR", encoded)
         self.assertIn("趨勢辨識報告", encoded)
         self.assertIn("辨識中", encoded)
+        self.assertIn("目前無符合四項優勢股票", encoded)
         self.assertIn("資料待確認｜0檔", encoded)
         self.assertIn("尚未確認趨勢，非正式買進訊號", encoded)
         self.assertIn("個股時間為B首次接收時間", encoded)
-        self.assertIn("四項優勢及漲幅為盤中估算", encoded)
-        self.assertEqual(flex["contents"]["body"]["contents"][-1]["text"], "四項優勢為盤中估算")
+        self.assertIn("四項優勢為盤中估算", encoded)
+        self.assertNotIn("四項優勢及漲幅為盤中估算", encoded)
 
     def test_report_only_evaluates_when_milestone_is_due(self):
         with tempfile.TemporaryDirectory() as root:
@@ -289,7 +291,7 @@ class ReportTests(unittest.TestCase):
                          "累計接收", "辨識中", "已發訊號", "10", "2",
                          "2330 台積電", "B首次接收時間 10:06", "SURGE", "+1.23%",
                          "一般辨識中｜0檔", "資料待確認｜0檔",
-                         "個股時間為B首次接收時間", "四項優勢及漲幅為盤中估算"):
+                         "個股時間為B首次接收時間", "四項優勢為盤中估算"):
             self.assertIn(expected, encoded)
         header = flex["contents"]["body"]["contents"][0]
         self.assertEqual(header["backgroundColor"], "#243D56")
@@ -301,16 +303,21 @@ class ReportTests(unittest.TestCase):
                    "source": "FLOW", "bucket": "core",
                    "accepted_at": None, "change_pct": None}
                   for i in range(49)]
-        with self.assertRaisesRegex(ValueError, "bubble byte limit"):
-            build_report_flex("2026-12-01", "10:30:00", 49, active, 3)
+        paged = build_report_flex("2026-12-01", "10:30:00", 49, active, 3)
+        self.assertEqual(paged["contents"]["type"], "carousel")
+        self.assertGreater(len(paged["contents"]["contents"]), 1)
+        for bubble in paged["contents"]["contents"]:
+            encoded_bubble = json.dumps(bubble, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            self.assertLessEqual(len(encoded_bubble), 30000)
 
         long_name = [{"stock_id": "2330", "name": "超長名稱" + "股" * 400,
                       "source": "FLOW", "bucket": "core",
                       "accepted_at": None, "change_pct": None}]
         long_flex = build_report_flex("2026-12-01", "10:30:00", 1, long_name, 0)
-        long_row = next(node for node in long_flex["contents"]["body"]["contents"]
-                        if node.get("type") == "box"
-                        and node.get("contents", [{}])[0].get("text", "").startswith("💎"))["contents"][1]
+        core_section = next(node for node in long_flex["contents"]["body"]["contents"]
+                            if node.get("type") == "box"
+                            and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
+        long_row = core_section["contents"][1]
         self.assertTrue(long_row["contents"][0]["contents"][0]["wrap"])
 
         normal = [{"stock_id": str(1000 + i), "name": f"名稱{i}",
@@ -325,28 +332,53 @@ class ReportTests(unittest.TestCase):
     def test_stock_list_over_flex_component_limit_fails_closed(self):
         active = [{"stock_id": str(10000 + i), "name": f"壓力測試{i}",
                    "source": "FLOW", "bucket": "core"} for i in range(50)]
-        with self.assertRaisesRegex(ValueError, "component limit"):
-            build_report_flex("2026-12-01", "10:30:00", 50, active, 0)
+        flex = build_report_flex("2026-12-01", "10:30:00", 50, active, 0)
+        self.assertEqual(flex["contents"]["type"], "carousel")
+        stock_ids = []
+        for bubble in flex["contents"]["contents"]:
+            core = next(node for node in bubble["body"]["contents"]
+                        if node.get("type") == "box"
+                        and node.get("contents", [{}])[0].get("text", "").startswith("💎"))
+            self.assertLessEqual(len(core["contents"]), 50)
+            stock_ids.extend(row["contents"][0]["contents"][0]["text"].split()[0]
+                             for row in core["contents"][1:])
+        self.assertEqual(len(stock_ids), 50)
 
     def test_flex_bubble_byte_limit_fails_closed(self):
         active = [{"stock_id": str(1000 + i), "name": "長名稱" + "股" * 700,
                    "source": "FLOW", "bucket": "core"} for i in range(40)]
-        with self.assertRaisesRegex(ValueError, "bubble byte limit"):
-            build_report_flex("2026-12-01", "10:30:00", 40, active, 0)
+        flex = build_report_flex("2026-12-01", "10:30:00", 40, active, 0)
+        self.assertEqual(flex["contents"]["type"], "carousel")
+        self.assertGreater(len(flex["contents"]["contents"]), 1)
+
+    def test_non_core_stocks_are_counts_only_and_do_not_trigger_paging(self):
+        active = [{"stock_id": str(1000+i), "name": f"不列出的股票{i}",
+                   "source": "FLOW", "bucket": "general"} for i in range(80)]
+        active.extend({"stock_id": str(2000+i), "name": f"待確認{i}",
+                       "source": "SURGE", "bucket": "unknown"} for i in range(60))
+        flex = build_report_flex("2026-12-01", "10:30:00", 140, active, 0)
+        self.assertEqual(flex["contents"]["type"], "bubble")
+        encoded = json.dumps(flex, ensure_ascii=False)
+        self.assertIn("一般辨識中｜80檔", encoded)
+        self.assertIn("資料待確認｜60檔", encoded)
+        self.assertNotIn("不列出的股票", encoded)
+        self.assertNotIn("待確認0", encoded)
+
+    def test_core_list_beyond_carousel_capacity_fails_closed_without_truncation(self):
+        active = [{"stock_id": str(1000+i), "name": f"股{i}",
+                   "source": "FLOW", "bucket": "core"} for i in range(600)]
+        with self.assertRaisesRegex(ValueError, "carousel bubble limit"):
+            build_report_flex("2026-12-01", "10:30:00", 600, active, 0)
 
     def test_change_percent_colors_and_missing_fields(self):
-        rows = []
-        for sid, change in (("0001", 2.345), ("0002", -1.2), ("0003", 0), ("0004", None)):
-            rows.append({"stock_id": sid, "name": "測試", "source": "FLOW",
-                         "bucket": "general", "accepted_at": None, "change_pct": change})
-        flex = build_report_flex("2026-12-01", "10:30", 10, rows, 0)
-        section = next(node for node in flex["contents"]["body"]["contents"]
-                       if node.get("type") == "box"
-                       and node.get("contents", [{}])[0].get("text", "").startswith("一般"))
-        prices = [row["contents"][1]["contents"][0] for row in section["contents"][1:]]
-        self.assertEqual([(node["text"], node["color"]) for node in prices], [
-            ("+2.35%", "#E53935"), ("-1.20%", "#2E9E55"),
-            ("0.00%", "#8A8A8A"), ("—", "#8A8A8A")])
+        expected = ((2.345, "+2.35%", "#E53935"), (-1.2, "-1.20%", "#2E9E55"),
+                    (0, "0.00%", "#8A8A8A"), (None, "—", "#8A8A8A"))
+        for change, text, color in expected:
+            row = _stock_row({"stock_id": "0001", "name": "測試", "source": "FLOW",
+                              "accepted_at": None, "change_pct": change})
+            price = row["contents"][1]["contents"][0]
+            self.assertEqual((price["text"], price["color"], price["weight"]),
+                             (text, color, "bold"))
 
     def test_receive_time_is_not_report_time_and_change_uses_prior_close(self):
         runner = FakeRunner("2330")

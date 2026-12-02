@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 TPE = ZoneInfo("Asia/Taipei")
 ENDPOINT = "https://api.line.me/v2/bot/message/push"
 MAX_BUBBLE_BYTES = 30_000  # Conservative interpretation of LINE's 30 KB bubble limit.
+MAX_CAROUSEL_BUBBLES = 10
 _LOCK = threading.RLock()
 
 
@@ -244,12 +245,8 @@ def _stock_row(row):
             "alignItems": "center", "contents": [left, right]}
 
 
-def build_report_flex(day, report_time, cumulative_count, active, formal_signal_count):
-    groups = (
-        ("core", "💎 四項優勢"),
-        ("general", "一般辨識中"),
-        ("unknown", "資料待確認"),
-    )
+def _report_bubble(day, report_time, cumulative_count, core_rows, core_total,
+                   general_count, unknown_count, active_count, formal_signal_count):
     header = {"type": "box", "layout": "vertical", "backgroundColor": "#243D56",
               "paddingAll": "lg", "spacing": "xs", "contents": [
         _text("◉ B TREND MONITOR", size="lg", color="#FFFFFF", weight="bold"),
@@ -261,29 +258,30 @@ def build_report_flex(day, report_time, cumulative_count, active, formal_signal_
          ]},
     ]}
     stats = {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
-        _stat("累計接收", cumulative_count), _stat("辨識中", len(active)),
+        _stat("累計接收", cumulative_count), _stat("辨識中", active_count),
         _stat("已發訊號", formal_signal_count),
     ]}
-    contents = [header, stats, {"type": "separator", "margin": "md"}]
-    for bucket, title in groups:
-        rows = sorted((row for row in active if row.get("bucket") == bucket),
-                      key=lambda row: row.get("stock_id", ""))
-        title_color = {"core": "#D98B13", "general": "#222222", "unknown": "#888888"}[bucket]
-        section = [_text(f"{title}｜{len(rows)}檔", size="sm", color=title_color, weight="bold")]
-        section.extend(_stock_row(row) for row in rows)
-        if len(section) > 50:
-            raise ValueError("active stock list exceeds LINE Flex component limit")
-        contents.append({"type": "box", "layout": "vertical", "spacing": "sm",
-                         "contents": section})
+    core_section = [_text(f"💎 四項優勢｜{core_total}檔", size="sm",
+                          color="#D98B13", weight="bold")]
+    if core_rows:
+        core_section.extend(_stock_row(row) for row in core_rows)
+    else:
+        core_section.append(_text("目前無符合四項優勢股票", size="sm", color="#888888"))
+    if len(core_section) > 50:
+        raise ValueError("core list exceeds Flex component limit")
+    contents = [header, stats, {"type": "separator", "margin": "md"},
+                {"type": "box", "layout": "vertical", "spacing": "sm",
+                 "contents": core_section},
+                _text(f"一般辨識中｜{general_count}檔", size="sm", color="#222222"),
+                _text(f"資料待確認｜{unknown_count}檔", size="sm", color="#888888")]
     contents.extend([
         {"type": "separator", "margin": "md"},
         _text("個股時間為B首次接收時間", size="xxs", color="#83958A"),
-        _text("四項優勢及漲幅為盤中估算", size="xxs", color="#83958A"),
-        _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
         _text("四項優勢為盤中估算", size="xxs", color="#83958A"),
+        _text("尚未確認趨勢，非正式買進訊號", size="xxs", color="#83958A"),
     ])
     if len(contents) > 50:
-        raise ValueError("active stock list exceeds LINE Flex bubble component limit")
+        raise ValueError("report exceeds Flex bubble component limit")
     bubble = {"type": "bubble", "size": "mega",
               "body": {"type": "box", "layout": "vertical",
                        "paddingAll": "lg", "spacing": "xs",
@@ -291,9 +289,46 @@ def build_report_flex(day, report_time, cumulative_count, active, formal_signal_
     bubble_bytes = len(json.dumps(bubble, ensure_ascii=False,
                                   separators=(",", ":")).encode("utf-8"))
     if bubble_bytes > MAX_BUBBLE_BYTES:
-        raise ValueError("active stock list exceeds LINE Flex bubble byte limit")
+        raise ValueError("report exceeds Flex bubble byte limit")
+    return bubble
+
+
+def build_report_flex(day, report_time, cumulative_count, active, formal_signal_count):
+    core_rows = sorted((row for row in active if row.get("bucket") == "core"),
+                       key=lambda row: row.get("stock_id", ""))
+    general_count = sum(row.get("bucket") == "general" for row in active)
+    unknown_count = sum(row.get("bucket") == "unknown" for row in active)
+    common = (day, report_time, cumulative_count, len(core_rows), general_count,
+              unknown_count, len(active), formal_signal_count)
+    try:
+        bubbles = [_report_bubble(*common[:3], core_rows, *common[3:])]
+    except ValueError as exc:
+        if "core list exceeds Flex component limit" not in str(exc) and \
+                "report exceeds Flex bubble" not in str(exc):
+            raise
+        # Split only the four-advantage list, keeping all other stocks as counts.
+        chunks, current = [], []
+        for row in core_rows:
+            candidate = current + [row]
+            try:
+                _report_bubble(*common[:3], candidate, *common[3:])
+                current = candidate
+            except ValueError as row_exc:
+                if not current:
+                    raise row_exc
+                chunks.append(current)
+                current = [row]
+                _report_bubble(*common[:3], current, *common[3:])
+        if current:
+            chunks.append(current)
+        if len(chunks) > MAX_CAROUSEL_BUBBLES:
+            raise ValueError("core list exceeds Flex carousel bubble limit")
+        bubbles = [_report_bubble(*common[:3], chunk, *common[3:]) for chunk in chunks]
+    contents = bubbles[0] if len(bubbles) == 1 else {
+        "type": "carousel", "contents": bubbles,
+    }
     return {"type": "flex", "altText": f"◉ B TREND MONITOR｜{day}｜累計 {cumulative_count} 檔"[:400],
-            "contents": bubble}
+            "contents": contents}
 
 
 def _stat(label, value):
