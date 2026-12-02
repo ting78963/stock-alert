@@ -364,4 +364,5 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("B首次接收時間 10:30", encoded)
 
 
-if __nam
+if __name__ == "__main__":
+    unittest.main()

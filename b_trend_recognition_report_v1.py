@@ -391,4 +391,5 @@ def dispatch_due_reports(state_root, day, *, now, runners, formal_signal_count,
             # after LINE accepted the request; do not retry this milestone.
             _set_status(path, day, threshold, "UNKNOWN",
                         type(exc).__name__, now)
-            outcomes.appe
+            outcomes.append({"threshold": int(threshold), "status": "UNKNOWN"})
+    return outcomes
