@@ -19,6 +19,5 @@
   "render_execution_command": "research/TAIEX_WATERLINE_STATE_V1_RUN.md",
   "unique_test_cases_passed": 121,
   "test_executions_passed": 143,
-  "edge_regression": "PASS",
-  "commit_pending": true
+  "edge_regression": "PASS"
 }
