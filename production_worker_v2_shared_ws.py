@@ -85,6 +85,96 @@ def retire_runner(k,r=None,reason="line"):
 def key(day,sid): return f"{day}|{str(sid).zfill(4)}"
 def ws_fingerprint(row): return (row["minute"],row["open"],row["high"],row["low"],row["close"],row["volume"])
 
+def _trend_report_seed_records(day,exclude_sid=None):
+    """Rebuild a first-deploy baseline from existing B/F14/VCP durable evidence."""
+    day=str(day)[:10];exclude_sid=str(exclude_sid).zfill(4) if exclude_sid else None; found={}
+    def add(sid,name=None,source=None,evidence="legacy_persisted_state",accepted_at=None):
+        sid=str(sid).zfill(4)
+        if sid=="0000" or sid==exclude_sid:return
+        found.setdefault(sid,{"stock_id":sid,"name":str(name or sid),"source":str(source or "未記錄"),
+                             "evidence":evidence,"accepted_at":accepted_at})
+    with _lock:
+        runners=list(_runners.items());done=set(_f14_done)
+    for k,r in runners:
+        if not k.startswith(day+"|"):continue
+        sid=k.split("|",1)[1]
+        if sid==exclude_sid or getattr(r,"retired",False):continue
+        add(sid,getattr(r,"stock_name",None),getattr(r,"recognition_source",None),"live_worker_runner")
+    for item in done:
+        if item.startswith(day+"|"):add(item.split("|",1)[1],evidence="F14_DONE")
+    runner_day=STATE_ROOT/"b_live_runner_v2_p1"/day
+    if runner_day.is_dir():
+        for folder in runner_day.iterdir():
+            if not folder.is_dir() or folder.name.zfill(4)==exclude_sid:continue
+            sid=folder.name.zfill(4)
+            evidence_files=[folder/name for name in ("runner_state.json","canonical_minutes.jsonl","signal_event.json","p1_signal_event.json")]
+            if not any(path.is_file() for path in evidence_files):continue
+            name=source=None;accepted_at=None
+            for event_path in evidence_files[2:]:
+                if not event_path.is_file():continue
+                try:
+                    event=json.loads(event_path.read_text(encoding="utf-8"))
+                    name=event.get("stock_name") or event.get("name") or name
+                    source=event.get("recognition_source") or source
+                    accepted_at=event.get("discovered_at") or accepted_at
+                except Exception:pass
+            add(sid,name,source,"legacy_runner_files",accepted_at)
+    vcp_path=STATE_ROOT/"vcp_b_line"/f"{day}.json"
+    if vcp_path.is_file():
+        try:
+            vcp=json.loads(vcp_path.read_text(encoding="utf-8"))
+            for identity in vcp:
+                if str(identity).startswith(day+"|"):
+                    add(str(identity).split("|",1)[1],source="VCP",evidence="VCP_LINE_RECEIPT")
+        except Exception as exc:
+            print(f"[B TREND REPORT] legacy VCP receipt unavailable: {type(exc).__name__}",flush=True)
+    return list(found.values())
+
+def _record_b_trend_acceptance(payload,*,exclude_sid=None):
+    day=str(payload["date"])[:10];sid=str(payload["stock_id"]).zfill(4)
+    try:
+        from b_trend_recognition_report_v1 import record_acceptance,_day_state_path
+        path=_day_state_path(STATE_ROOT,day)
+        seed=() if path.exists() else _trend_report_seed_records(day,exclude_sid=exclude_sid)
+        result=record_acceptance(STATE_ROOT,day,sid,payload.get("name") or payload.get("stock_name") or sid,
+                                 payload.get("source"),now=now_tpe(),seed_records=seed)
+        if result.get("milestone"):
+            print(f"[B TREND REPORT] threshold={result['milestone']} durable READY",flush=True)
+    except Exception as exc:
+        # Reporting persistence is auxiliary and must never fail B acceptance.
+        print(f"[B TREND REPORT] acceptance ledger unavailable: {type(exc).__name__}",flush=True)
+
+def _trend_report_quality(symbol,day,minute_rows,cutoff):
+    from line_indicator_history_reader_v1 import completed_daily_rows
+    from line_quality_hint_v1 import assess_quality
+    history=completed_daily_rows(symbol,day)
+    if history is None:return {"status":"UNKNOWN","reason":"daily_history_unavailable"}
+    return assess_quality(history,minute_rows,day,cutoff)
+
+def _dispatch_b_trend_report(day):
+    try:
+        from b_trend_recognition_report_v1 import dispatch_due_reports
+        day=str(day)[:10]
+        with _lock:
+            runners=[(k.split("|",1)[1],r) for k,r in _runners.items()
+                     if k.startswith(day+"|") and not getattr(r,"retired",False)]
+            done={k.split("|",1)[1] for k in _f14_done if k.startswith(day+"|")}
+        vcp=STATE_ROOT/"vcp_b_line"/f"{day}.json"
+        if vcp.is_file():
+            try:
+                value=json.loads(vcp.read_text(encoding="utf-8"))
+                done.update(str(k).split("|",1)[1].zfill(4) for k in value if str(k).startswith(day+"|"))
+            except Exception as exc:
+                print(f"[B TREND REPORT] VCP sent count unavailable: {type(exc).__name__}",flush=True)
+        outcomes=dispatch_due_reports(STATE_ROOT,day,now=now_tpe(),runners=runners,
+                                      formal_signal_count=len(done),quality_evaluator=_trend_report_quality,
+                                      line_enabled=LINE_SEND)
+        for outcome in outcomes:
+            print(f"[B TREND REPORT] threshold={outcome['threshold']} status={outcome['status']}",flush=True)
+    except Exception as exc:
+        # Deliberately swallow all report-only errors after the handoff response.
+        print(f"[B TREND REPORT] failed open: {type(exc).__name__}",flush=True)
+
 def preflight():
     need=[A,BR,BASE/"fugle_b_engine_v2_p1.py",BASE/"fugle_b_data_adapter_v1.py",
           BASE/"run_strong_x_frozen_trend_live_auditor_v4.py",BASE/"audit_strong_4day_frozen_early_abc_buy_2026_v1.py",
@@ -165,6 +255,7 @@ def launch_vcp_flex(payload, dry_run=False):
         if not notify_once(event,sent):
             raise RuntimeError("VCP notification not sent")
         _atomic_json(path,sent)
+        _record_b_trend_acceptance({"stock_id":sid,"date":day,"name":event["name"],"source":"VCP"},exclude_sid=sid)
     print(f"[B VCP FLEX SENT] {k}",flush=True)
     return {"ok":True,"key":k,"launched":True,"vcp_flex_sent":True}
 
@@ -205,6 +296,8 @@ def launch_b(payload,dry_run=False):
         threading.Thread(target=worker_loop,args=(k,r,q),daemon=True).start()
         subscribe_symbol(sid)
         print(f"[B START] {k} shared-WS LINE={'ON' if LINE_SEND else 'DRY'}",flush=True)
+        _record_b_trend_acceptance({"stock_id":sid,"date":day,"name":stock_name or sid,
+                                    "source":str(payload.get("source") or "未記錄")},exclude_sid=sid)
         return {"ok":True,"duplicate":False,"launched":True,"key":k,"shared_ws":True}
     except BaseException:
         with _lock:_launching.discard(k)
@@ -344,6 +437,11 @@ class Handler(BaseHTTPRequestHandler):
         try:self.sendj(200,result)
         except (BrokenPipeError,ConnectionResetError) as e:
             print(f"[BRIDGE RESPONSE DROPPED] B launch already succeeded: {type(e).__name__}: {e}",flush=True)
+        try:self.wfile.flush()
+        except (BrokenPipeError,ConnectionResetError):pass
+        if result.get("launched") is True or result.get("vcp_flex_sent") is True:
+            _dispatch_b_trend_report(str(result.get("key") or "").split("|",1)[0]
+                                     if result.get("key") else str(now_tpe().date()))
 
 def serve():ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
 
@@ -817,3 +915,4 @@ def main():
         rc=p.wait();print(f"[A EXIT] rc={rc}; restart in 10s",flush=True);time.sleep(10)
 
 if __name__=="__main__":main()
+
