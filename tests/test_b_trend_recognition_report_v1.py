@@ -211,6 +211,26 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(len(attempts), 1)
             self.assertEqual(state["milestones"]["10"]["status"], "UNKNOWN")
 
+    def test_successful_report_is_durably_sent_once(self):
+        with tempfile.TemporaryDirectory() as root:
+            now = self.now
+            for n in range(10):
+                record_acceptance(root, "2026-12-01", str(n + 1), "N", "FLOW", now=now)
+            sends = []
+            result = dispatch_due_reports(root, "2026-12-01", now=now, runners=[],
+                                          formal_signal_count=0, quality_evaluator=lambda *args: {},
+                                          line_enabled=True,
+                                          sender=lambda flex, retry: sends.append((flex, retry)) or 200)
+            second = dispatch_due_reports(root, "2026-12-01", now=now, runners=[],
+                                           formal_signal_count=0, quality_evaluator=lambda *args: {},
+                                           line_enabled=True,
+                                           sender=lambda *args: self.fail("must not resend"))
+            state = json.loads(_day_state_path(root, "2026-12-01").read_text(encoding="utf-8"))
+            self.assertEqual(result[0]["status"], "SENT")
+            self.assertEqual(second, [])
+            self.assertEqual(len(sends), 1)
+            self.assertEqual(state["milestones"]["10"]["status"], "SENT")
+
     def test_flex_has_requested_sections_and_entry_source(self):
         active = [{"stock_id": "2330", "name": "台積電", "source": "SURGE", "bucket": "core"}]
         flex = build_report_flex("2026-12-01", "10:30:00", 10, active, 2)
