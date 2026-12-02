@@ -85,7 +85,7 @@ def _apply_one(observations, include_history=True):
     target = None
     effective = None
     pending_down = {}  # line -> valid strict-below close count
-    pending_up = None  # {lines: set, count, required}
+    pending_up = {}  # line -> independent {count, required} confirmation
     long_restricted = False
     long_recovery_days = 0
     pending_long_release = False
@@ -103,7 +103,7 @@ def _apply_one(observations, include_history=True):
         if obs is None:
             # Unknown input does not produce an adjustment and invalidates streak proof.
             pending_down.clear()
-            pending_up = None
+            pending_up.clear()
             long_recovery_days = 0
             record({"date": day, "status": "pending", "target": target,
                             "cash": 100 - target if target is not None else None,
@@ -149,7 +149,6 @@ def _apply_one(observations, include_history=True):
         up_crosses = {k for k in ALL_LINES if not prev_effective[k] and raw[k] > 0}
         strict_below = {k for k in ALL_LINES if raw[k] < 0}
         strict_above_long = all(raw[k] > 0 for k in LONG_LINES)
-        desired = baseline_target(effective)
         reasons = []
         adjusted_lines = []
         long_release_today = False
@@ -199,6 +198,47 @@ def _apply_one(observations, include_history=True):
                 or set(pending_down).intersection(SHORT_LINES)):
             pending_long_release = True
 
+        # Advance each upward confirmation independently. A new line crossing
+        # starts only its own counter and cannot reset another line's streak.
+        newly_confirmed_up = set()
+        if down_crosses:
+            pending_up.clear()
+        else:
+            prior_up_counts = {line: state["count"] for line, state in pending_up.items()}
+            for line in list(pending_up):
+                if raw[line] < 0:
+                    del pending_up[line]
+                elif raw[line] > 0 and line not in up_crosses:
+                    pending_up[line]["count"] += 1
+                # Equality freezes this line's count.
+
+            qualifying_up = {}
+            up_short = up_crosses.intersection(SHORT_LINES)
+            if len(up_short) >= 2:
+                qualifying_up.update({line: 2 for line in up_short})
+            else:
+                if 10 in up_short:
+                    qualifying_up[10] = 2
+                if 20 in up_short:
+                    qualifying_up[20] = 3
+                # A lone D5 recovery does not initiate an add.
+            qualifying_up.update({line: 3 for line in up_crosses.intersection(LONG_LINES)})
+            for line, required in qualifying_up.items():
+                pending_up[line] = {"count": 1, "required": required}
+
+            newly_confirmed_up = {
+                line for line, state in pending_up.items()
+                if state["count"] >= state["required"]
+                and prior_up_counts.get(line, 0) < state["required"]
+            }
+
+        # Do not let a still-unconfirmed upward crossing affect the baseline.
+        actionable_above = dict(effective)
+        for line, state in pending_up.items():
+            if state["count"] < state["required"]:
+                actionable_above[line] = False
+        desired = baseline_target(actionable_above)
+
         immediate_down = short_multi_down or old_pending_plus_new
         confirmed_down = {k for k, count in pending_down.items() if count >= 2}
         if immediate_down:
@@ -221,62 +261,26 @@ def _apply_one(observations, include_history=True):
         if long_restricted and target > 30:
             target = 30
 
-        # Upward confirmation rules. Any new down-cross has risk priority and
-        # cancels the current add confirmation. D5 alone never initiates an add.
-        if down_crosses:
-            pending_up = None
-        else:
-            required = None
-            qualifying = set()
-            up_short = up_crosses.intersection(SHORT_LINES)
-            up_long = up_crosses.intersection(LONG_LINES)
-            if up_long:
-                qualifying |= up_long
-                required = 3
-            if len(up_short) >= 2:
-                qualifying |= up_short
-                required = max(required or 0, 2)
-            elif len(up_short) == 1:
-                line = next(iter(up_short))
-                if line == 10:
-                    qualifying.add(line)
-                    required = max(required or 0, 2)
-                elif line == 20:
-                    qualifying.add(line)
-                    required = max(required or 0, 3)
-                # A lone D5 recovery has no add qualification.
-            if qualifying:
-                if pending_up is None:
-                    pending_up = {"lines": set(qualifying), "count": 1, "required": required}
-                else:
-                    pending_up["lines"].update(qualifying)
-                    pending_up["count"] = 1
-                    pending_up["required"] = max(pending_up["required"], required)
-            elif pending_up is not None:
-                if any(raw[k] < 0 for k in pending_up["lines"]):
-                    pending_up = None
-                elif not any(raw[k] == 0 for k in pending_up["lines"]):
-                    pending_up["count"] += 1
-                # Touches freeze count without confirming another day.
-
-            # Long-term cap can only be removed by both long lines' own 3-day proof.
-            if pending_up is not None and pending_up["count"] >= pending_up["required"]:
-                needs_long_release = any(k in LONG_LINES for k in pending_up["lines"]) or long_release_today
-                long_gate = (not long_restricted and strict_above_long) if needs_long_release else True
-                proposed = min(desired, 30) if long_restricted else desired
-                if long_gate and proposed > target:
-                    target = proposed
-                    reasons.append("均線站回達成加碼確認")
-                    adjusted_lines.extend(_line_sort(pending_up["lines"]))
-                pending_up = None
+        # Long-term cap still requires both long lines' independent 3-day proof.
+        if newly_confirmed_up:
+            needs_long_release = bool(newly_confirmed_up.intersection(LONG_LINES)) or long_release_today
+            long_gate = (not long_restricted and strict_above_long) if needs_long_release else True
+            proposed = min(desired, 30) if long_restricted else desired
+            if long_gate and proposed > target:
+                target = proposed
+                reasons.append("均線站回達成加碼確認")
+                adjusted_lines.extend(_line_sort(newly_confirmed_up))
+            for line in newly_confirmed_up:
+                pending_up.pop(line, None)
         # A completed long recovery may restore the baseline only when no
-        # shorter-line add is still awaiting its own confirmation.
-        if long_release_today and pending_up is None and not down_crosses and desired > target:
+        # new downside event conflicts. Unconfirmed upward lines are excluded
+        # from desired above, so they cannot be adopted prematurely.
+        if long_release_today and not down_crosses and desired > target:
             target = desired
             reasons.append("長期風控解除，回到當日基準水位")
             adjusted_lines.extend(LONG_LINES)
         if (pending_long_release and not long_restricted and not down_crosses
-                and not pending_down and pending_up is None):
+                and not pending_down):
             if target != desired:
                 target = desired
                 reasons.append("長期風控解除後，短線事件確認完成，恢復基準水位")
@@ -294,7 +298,7 @@ def _apply_one(observations, include_history=True):
                         **_display_fields(obs["close"], obs["ma"], effective, touching),
                         "raw_target": desired, "long_restricted": long_restricted,
                         "pending_down": _line_sort(pending_down),
-                        "pending_up": _line_sort(pending_up["lines"]) if pending_up else [],
+                        "pending_up": _line_sort(pending_up),
                         "long_recovery_days": long_recovery_days})
 
     if latest is None or target is None:

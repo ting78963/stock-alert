@@ -118,6 +118,35 @@ class WaterlineStateTests(unittest.TestCase):
         history = replay([start, ALL, ALL, ALL])["history"]
         self.assertEqual([x["target"] for x in history], [50, 50, 50, 80])
 
+    def test_same_day_two_short_lines_up_require_two_closes(self):
+        states = [ALL - {5, 10}, ALL, ALL]
+        history = replay(states)["history"]
+        self.assertEqual([x["target"] for x in history], [50, 50, 80])
+        self.assertEqual(history[1]["pending_up"], [5, 10])
+
+    def test_new_20ma_cross_does_not_reset_confirmed_10ma_progress(self):
+        # 11/27: D10 first valid close above. 11/30: D10 confirms while D20
+        # starts its own three-day confirmation; the long cap permits 30%.
+        states = [ALL - {10, 20, 100}, ALL - {20, 100}, ALL - {100}]
+        history = _apply_one([
+            observation(day, state) for day, state in zip(
+                ("2026-11-26", "2026-11-27", "2026-11-30"), states)
+        ])["history"]
+        self.assertEqual([x["target"] for x in history], [20, 20, 30])
+        self.assertEqual(history[1]["pending_up"], [10])
+        self.assertEqual(history[2]["pending_up"], [20])
+
+    def test_unconfirmed_20ma_does_not_raise_baseline_until_its_own_third_close(self):
+        states = [ALL - {10, 20}, ALL - {20}, ALL, ALL, ALL]
+        days = ("2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02")
+        history = _apply_one([
+            observation(day, state) for day, state in zip(days, states)
+        ])["history"]
+        self.assertEqual([x["target"] for x in history], [30, 30, 50, 50, 80])
+        self.assertEqual(history[2]["raw_target"], 50)
+        self.assertEqual(history[2]["pending_up"], [20])
+        self.assertEqual(history[3]["pending_up"], [20])
+
     def test_pending_single_break_plus_new_break_is_immediate(self):
         states = [ALL, ALL - {5}, ALL - {5, 10}]
         self.assertEqual([x["target"] for x in replay(states)["history"]], [80, 80, 50])
