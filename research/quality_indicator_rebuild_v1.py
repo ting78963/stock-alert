@@ -310,12 +310,14 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
     print(f"INPUT signals={len(source_rows)}; F15 identity missing={identity_missing}; "
           f"evaluated={summary['indicator_evaluated']}; partial={summary['indicator_partial']}; "
           f"unknown={summary['indicator_unknown']}; outcomes_recomputed=false")
-    print("FEATURE | CATEGORY | N | near-limit rate (U/C) | D3 +10 rate (U/C) | D5 +20 rate (U/C) | hit pre-target MAE D3/D5 %")
+    print("FEATURE | CATEGORY | N | near-limit rate (U/C) | D3 +10 rate (U/C) | D5 +20 rate (U/C) | pre-hit MAE mean near/D3/D5 %")
     for item in stats:
         near, d3, d5 = (item[name] for name in ("near_limit_2day_proxy", "hit_10pct_d3", "hit_20pct_d5"))
-        a3, a5 = d3["hit_pre_target_adverse_mean_pct"], d5["hit_pre_target_adverse_mean_pct"]
-        adverse_text = f"{a3:.2f}" if a3 is not None else "NA"
-        adverse_text += "/" + (f"{a5:.2f}" if a5 is not None else "NA")
+        adverse_values = [near["hit_pre_target_adverse_mean_pct"],
+                          d3["hit_pre_target_adverse_mean_pct"],
+                          d5["hit_pre_target_adverse_mean_pct"]]
+        adverse_text = "/".join(f"{value:.2f}" if value is not None else "NA"
+                                 for value in adverse_values)
         print(f"{item['dimension']} | {item['category']} | {item['n_signals']} | "
               f"{_rate_text(near)} | {_rate_text(d3)} | {_rate_text(d5)} | {adverse_text}")
     print(f"outputs={out}; the 609-row detail is saved, not printed")
