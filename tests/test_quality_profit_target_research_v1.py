@@ -1,13 +1,16 @@
 import unittest
 import csv
+import io
 import json
 import sqlite3
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from research.quality_profit_target_research_v1 import (
     BASELINE_TARGET_BY_CLASS, _build_policies, _market_bucket, _net_return,
-    _latest_completed_session, _session_days_held, _summary, _walk_policy,
+    _latest_completed_session, _original_market_labels, _session_days_held,
+    _summary, _walk_policy,
 )
 
 
@@ -91,6 +94,25 @@ class QualityProfitTargetResearchTests(unittest.TestCase):
             ["2026-12-01", "2026-12-02", "2026-12-03"], today="2026-12-03"),
             "2026-12-02")
 
+    def test_original_market_labels_use_ordered_source_pairing_without_reclassification(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw_path = root / "raw.json"
+            py_path = root / "items.py"
+            raw_path.write_text(json.dumps({"signals": [
+                {"entry_time": "2026-11-02T10:00:00", "stock_id": "2330",
+                 "date": "2026-11-02", "signal_class": "A"},
+                {"entry_time": "2026-11-03T10:00:00", "stock_id": "2317",
+                 "date": "2026-11-03", "signal_class": "B"}]}), encoding="utf-8")
+            py_path.write_text(
+                "items = ["
+                "{'date':'2026-11-02','signal':'A','market':'偏多'},"
+                "{'date':'2026-11-03','signal':'B','market':'偏空'}]",
+                encoding="utf-8")
+            labels = _original_market_labels(raw_path, py_path)
+            self.assertEqual(labels[("2026-11-02", "2330", "A")], "偏多")
+            self.assertEqual(labels[("2026-11-03", "2317", "B")], "偏空")
+
     def test_same_day_sell_cost_uses_daytrade_tax_only_for_same_day(self):
         same_day = _net_return(100, 105, True)
         regular = _net_return(100, 105, False)
@@ -150,11 +172,14 @@ class QualityProfitTargetResearchTests(unittest.TestCase):
                 writer.writeheader()
                 writer.writerows(source)
 
-            result = run(input_path, f15_root, db_path, calendar_path, out,
-                         expected_total=3,
-                         expected_groups={"NOT_FOUR": 1, "PURE_FOUR": 1,
-                                          "SIX": 1, "UNKNOWN": 0})
+            with redirect_stdout(io.StringIO()):
+                result = run(input_path, f15_root, db_path, calendar_path, out,
+                             expected_total=3,
+                             expected_groups={"NOT_FOUR": 1, "PURE_FOUR": 1,
+                                              "SIX": 1, "UNKNOWN": 0})
             self.assertEqual(result["processed_signals_n"], 3)
+            self.assertEqual(result["market_regime_bucket_counts"],
+                             {"BEAR": 1, "BULL": 1, "SIDEWAYS": 1})
             with (out / "quality_profit_target_v1_trades.csv").open(
                     encoding="utf-8-sig", newline="") as handle:
                 trades = list(csv.DictReader(handle))
@@ -163,6 +188,14 @@ class QualityProfitTargetResearchTests(unittest.TestCase):
                 rows = [row for row in trades if row["stock_id"] == symbol]
                 self.assertEqual(len(rows), 8)
                 self.assertEqual({row["observation_cutoff"] for row in rows}, {days[-1]})
+            summary_rows = result["summary"]
+            all_bull_fixed_5 = next(row for row in summary_rows
+                                    if row["market_regime"] == "BULL"
+                                    and row["quality_group"] == "ALL"
+                                    and row["policy"] == "FIXED_TP_5")
+            self.assertEqual(all_bull_fixed_5["input_cohort_n"], 1)
+            self.assertEqual(all_bull_fixed_5["common_path_valid_n"], 1)
+            self.assertEqual(all_bull_fixed_5["data_unknown_n"], 0)
             original = sqlite3.connect(db_path)
             try:
                 self.assertEqual(original.execute("SELECT COUNT(*) FROM daily_ohlcv").fetchone()[0],
