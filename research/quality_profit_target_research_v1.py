@@ -10,6 +10,7 @@ import argparse
 import csv
 import json
 import math
+import runpy
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -23,6 +24,8 @@ DEFAULT_INPUT = BASE / "quality_advantage_mature_d5_v1" / "quality_advantage_mat
 DEFAULT_F15 = ROOT / "f15_eod" / "trajectory_v1"
 DEFAULT_DB = ROOT / "shared_history_stage_v1.sqlite3"
 DEFAULT_CALENDAR = ROOT / "market_data" / "taiex_daily.json"
+DEFAULT_MARKET_JSON = ROOT / "research" / "quality_v1" / "b_signal_research_v1.json"
+DEFAULT_MARKET_PY = ROOT / "research" / "quality_v1" / "class_research_v2.py"
 DEFAULT_OUT = Path("/tmp/quality_profit_target_v1")
 EXPECTED_TOTAL = 518
 EXPECTED_GROUPS = {"NOT_FOUR": 344, "PURE_FOUR": 166, "SIX": 4, "UNKNOWN": 4}
@@ -55,6 +58,49 @@ def _record_identity(record):
            str(ident.get("signal_class", "")).upper(),
            str(ident.get("recognition_time", ""))[:5])
     return key if all(key) else None
+
+
+def _walk_raw_research(obj):
+    if isinstance(obj, dict):
+        if all(field in obj for field in ("entry_time", "stock_id", "date", "signal_class")):
+            yield obj
+        else:
+            for value in obj.values():
+                if isinstance(value, (dict, list)):
+                    yield from _walk_raw_research(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            if isinstance(value, (dict, list)):
+                yield from _walk_raw_research(value)
+
+
+def _original_market_labels(raw_path, python_path):
+    """Reuse the established ordered raw-JSON/items pairing; do not reclassify market state."""
+    raw_obj = json.loads(Path(raw_path).read_text(encoding="utf-8"))
+    namespace = runpy.run_path(str(python_path), run_name="_quality_profit_target_original_items")
+    items = namespace.get("items")
+    if not isinstance(items, list):
+        raise RuntimeError("ORIGINAL_MARKET_ITEMS_MISSING")
+    raw_rows = sorted(_walk_raw_research(raw_obj), key=lambda row: str(row["entry_time"]))
+    unique, seen = [], set()
+    for row in raw_rows:
+        identity = (str(row["stock_id"]).zfill(4), str(row["date"])[:10])
+        if identity not in seen:
+            seen.add(identity)
+            unique.append(row)
+    if len(unique) != len(items):
+        raise RuntimeError(f"ORIGINAL_MARKET_PAIR_COUNT:{len(unique)}!={len(items)}")
+    labels = {}
+    for index, (raw, item) in enumerate(zip(unique, items), 1):
+        day = str(raw["date"])[:10]
+        symbol = str(raw["stock_id"]).zfill(4)
+        signal_class = str(raw["signal_class"]).upper()
+        if day != str(item.get("date", ""))[:10] or signal_class != str(item.get("signal", "")).upper():
+            raise RuntimeError(f"ORIGINAL_MARKET_PAIR_MISMATCH:{index}")
+        if "market" not in item:
+            raise RuntimeError(f"ORIGINAL_MARKET_LABEL_MISSING:{index}")
+        labels[(day, symbol, signal_class)] = str(item["market"])
+    return labels
 
 
 def _read_calendar(path):
@@ -387,9 +433,10 @@ def _build_policies(signal_class):
 
 def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
         calendar_path=DEFAULT_CALENDAR, out=DEFAULT_OUT, expected_total=EXPECTED_TOTAL,
-        expected_groups=None, as_of=None):
-    input_csv, f15_root, db_path, calendar_path, out = map(
-        Path, (input_csv, f15_root, db_path, calendar_path, out))
+        expected_groups=None, as_of=None, market_json=DEFAULT_MARKET_JSON,
+        market_python=DEFAULT_MARKET_PY):
+    input_csv, f15_root, db_path, calendar_path, out, market_json, market_python = map(
+        Path, (input_csv, f15_root, db_path, calendar_path, out, market_json, market_python))
     expected_groups = dict(EXPECTED_GROUPS if expected_groups is None else expected_groups)
     for path in (input_csv, f15_root, db_path, calendar_path):
         if not path.exists():
@@ -409,6 +456,17 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
                                   if key[2] not in BASELINE_TARGET_BY_CLASS})
     if unsupported_classes:
         raise RuntimeError(f"STOP_ORIGINAL_GRADE_TARGET_UNDEFINED:{unsupported_classes}")
+    has_input_market_labels = all(str(row.get("market_regime") or "").strip()
+                                  for row in signals)
+    original_labels = {}
+    if not has_input_market_labels and market_json.is_file() and market_python.is_file():
+        original_labels = _original_market_labels(market_json, market_python)
+    market_sources = {}
+    for row, key in zip(signals, keys):
+        source = str(row.get("market_regime") or "").strip()
+        if not source:
+            source = original_labels.get((key[0], key[1], key[2]), "UNKNOWN")
+        market_sources[key] = source
     calendar = _read_calendar(calendar_path)
     cutoff = as_of if as_of else _latest_completed_session(calendar)
     if cutoff not in calendar:
@@ -421,7 +479,8 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
     try:
         for row, key in zip(signals, keys):
             quality = str(row.get("quality_group") or "UNKNOWN").upper()
-            market = _market_bucket(row.get("market_regime"))
+            raw_market = market_sources[key]
+            market = _market_bucket(raw_market)
             if quality not in QUALITY_GROUPS[1:]:
                 unknown_rows.append({"date": key[0], "stock_id": key[1],
                                      "quality_group": quality, "market_regime": market,
@@ -472,7 +531,7 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
                                          "reason": result.get("reason", "POLICY_EVALUATION_UNKNOWN")})
                     continue
                 trades.append({**result, "stock_name": stock_name,
-                               "market_regime_source": str(row.get("market_regime") or "UNKNOWN")})
+                               "market_regime_source": raw_market})
     finally:
         connection.close()
 
@@ -493,16 +552,16 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
             unknown_rows.append({
                 "date": key[0], "stock_id": key[1],
                 "quality_group": str(source.get("quality_group") or "UNKNOWN"),
-                "market_regime": _market_bucket(source.get("market_regime")),
+                "market_regime": _market_bucket(market_sources.get(key, "UNKNOWN")),
                 "reason": "POLICY_SET_INCOMPLETE_COMMON_DENOMINATOR"})
 
     summary_rows = []
     regime_order = ("BULL", "BEAR", "SIDEWAYS", "UNKNOWN")
     policy_order = ["ORIGINAL_GRADE_TARGET", *(f"FIXED_TP_{value}" for value in FIXED_TARGETS),
                     "NO_FIXED_TP"]
-    cohort_counts = Counter((_market_bucket(row.get("market_regime")),
+    cohort_counts = Counter((_market_bucket(market_sources[key]),
                              str(row.get("quality_group") or "UNKNOWN").upper())
-                            for row in signals)
+                            for row, key in zip(signals, keys))
     valid_signal_meta = {(trade["date"], trade["stock_id"], trade["signal_class"],
                           trade["recognition_time"], trade["market_regime"],
                           trade["quality_group"]) for trade in trades}
@@ -534,6 +593,11 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
         "input_path_unknown_n": len({(r.get("date"), r.get("stock_id"), r.get("reason")) for r in unknown_rows}),
         "common_observation_cutoff": cutoff,
         "comparison_period": "Each signal uses the same entry-to-cutoff price path for all policies; default cutoff is the latest TAIEX session strictly before the current Taipei date, or --as-of.",
+        "market_regime_source": "input market_regime when present; otherwise original quality_v1 items[*].market ordered-paired to b_signal_research_v1.json; no market-state reclassification",
+        "market_regime_raw_label_counts": dict(sorted(Counter(market_sources.values()).items())),
+        "market_regime_bucket_counts": dict(sorted(Counter(_market_bucket(value)
+                                                               for value in market_sources.values()).items())),
+        "market_regime_source": "input market_regime when present; otherwise original quality_v1 items[*].market ordered-paired to b_signal_research_v1.json; no market-state reclassification",
         "entry": "saved mature sample entry_price; validated against first post-LINE-send F15 minute open",
         "defense": "completed daily close below 10MA (current close plus preceding nine completed daily closes) exits at next TAIEX session open",
         "simultaneous_open_rule": "If a pending 10MA defense exit and target gap occur at the same next-session open, exit at that open and count the target as hit.",
@@ -576,13 +640,16 @@ def main():
     parser.add_argument("--db-path", default=str(DEFAULT_DB))
     parser.add_argument("--calendar", default=str(DEFAULT_CALENDAR))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--market-json", default=str(DEFAULT_MARKET_JSON))
+    parser.add_argument("--market-python", default=str(DEFAULT_MARKET_PY))
     parser.add_argument("--expected-total", type=int, default=EXPECTED_TOTAL)
     parser.add_argument("--as-of", default=None,
                         help="Optional completed TAIEX session date; default excludes the current Taipei date")
     args = parser.parse_args()
     try:
         run(args.input, args.f15_root, args.db_path, args.calendar, args.out,
-            args.expected_total, as_of=args.as_of)
+            args.expected_total, as_of=args.as_of, market_json=args.market_json,
+            market_python=args.market_python)
     except Exception as exc:
         raise SystemExit(f"STOP: {type(exc).__name__}: {exc}")
 
