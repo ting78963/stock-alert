@@ -809,6 +809,13 @@ def _run(args):
         "previous_market_bucket_counts": previous_market_counts,
         "previous_market_unknown_reason_counts": previous_market_unknown_reasons,
         "previous_unknown_audit_n": len(legacy_market_unknown_rows),
+        "previous_weak_labels_misclassified_as_unknown_n": sum(
+            _market_bucket(market_assignments[_identity(r)][0]) == "WEAK"
+            and _previous_market_bucket(market_assignments[_identity(r)][0]) == "UNKNOWN"
+            for r in all_rows),
+        "previous_missing_market_pair_n": sum(
+            market_assignments[_identity(r)][2] == "NO_ORIGINAL_RESEARCH_PAIR"
+            for r in all_rows),
         "previous_unknown_mature_d5_n": sum(
             _previous_market_bucket(market_assignments[_identity(r)][0]) == "UNKNOWN"
             for r in mature_rows),
