@@ -124,6 +124,8 @@ class QualityNotFourFeatureReviewTests(unittest.TestCase):
             self.assertEqual(output[0]["d5_full_mae_pct"], "-4")
             self.assertEqual(output[0]["d5_close_return_pct"], "3")
             self.assertEqual(output[0]["d5_full_mfe_policy"], MFE_POLICY)
+            unknown_row = next(r for r in output if r["quality_group"] == "UNKNOWN")
+            self.assertEqual(unknown_row["d5_full_mfe_source"], "NOT_ANALYZED_UNKNOWN_QUALITY")
 
 
 if __name__ == "__main__":

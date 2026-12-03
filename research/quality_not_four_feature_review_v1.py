@@ -315,10 +315,15 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
 
     calendar = _read_calendar(calendar_path)
     conn = _connect_readonly(db_path)
-    enriched, mfe_reasons, mfe_reused_n = [], Counter(), 0
+    enriched, mfe_reasons = [], Counter()
+    mfe_reused_n = mfe_rebuilt_n = mfe_unknown_n = 0
     try:
         for row, key in zip(source_rows, keys):
             copied = dict(row)
+            if row.get("quality_group") == "UNKNOWN":
+                copied["d5_full_mfe_source"] = "NOT_ANALYZED_UNKNOWN_QUALITY"
+                enriched.append(copied)
+                continue
             existing_mfe = _float(row.get("d5_full_mfe_pct"))
             policy = str(row.get("d5_full_mfe_policy") or "")
             if existing_mfe is not None and policy == MFE_POLICY:
@@ -338,6 +343,9 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
                 copied["d5_full_mfe_reason"] = reason or ""
                 if value is None:
                     mfe_reasons[reason or "UNKNOWN"] += 1
+                    mfe_unknown_n += 1
+                else:
+                    mfe_rebuilt_n += 1
             enriched.append(copied)
     finally:
         conn.close()
@@ -352,8 +360,8 @@ def run(input_csv=DEFAULT_INPUT, f15_root=DEFAULT_F15, db_path=DEFAULT_DB,
         "primary_group": "NOT_FOUR",
         "mfe_definition": MFE_POLICY,
         "mfe_reused_matching_policy_n": mfe_reused_n,
-        "mfe_rebuilt_n": len(enriched) - mfe_reused_n - sum(mfe_reasons.values()),
-        "mfe_unknown_n": sum(mfe_reasons.values()),
+        "mfe_rebuilt_n": mfe_rebuilt_n,
+        "mfe_unknown_n": mfe_unknown_n,
         "mfe_unknown_reasons": dict(sorted(mfe_reasons.items())),
         "existing_performance_columns": "copied unchanged from quality_advantage_mature_d5_signals.csv",
         "percentile_method": "linear interpolation on sorted values at (n-1)*p",
