@@ -146,7 +146,8 @@ def _rebuild_features(record, history, helpers):
                            "RISING" if delta > 0 else "FALLING" if delta < 0 else "FLAT")
 
     weeks = weekly_rows(rows)
-    if len(rows) < 30 or len(weeks) < 12:
+    # weekly_kd_label() needs six KD points after its initial 9-week window.
+    if len(rows) < 30 or len(weeks) < 14:
         result["weekly_kd"] = "UNKNOWN"
     else:
         result["weekly_kd"] = weekly_kd_label(rows) or "NO_CROSS"
