@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from datetime import datetime
 import json
 import math
 import os
@@ -51,6 +52,26 @@ def _float(value):
 
 def _minute(value):
     return str(value or "")[:5]
+
+
+def _normalize_minute_rows(rows):
+    """Copy F15 bars and normalize supported labels for the existing aggregator."""
+    normalized = []
+    for row in rows:
+        raw = str(row.get("minute", "")).strip()
+        try:
+            if len(raw) == 5:
+                parsed = datetime.strptime(raw, "%H:%M")
+            elif len(raw) == 8:
+                parsed = datetime.strptime(raw, "%H:%M:%S")
+            else:
+                return None
+        except ValueError:
+            return None
+        copied = dict(row)
+        copied["minute"] = parsed.strftime("%H:%M:%S")
+        normalized.append(copied)
+    return normalized
 
 
 def _key(row):
@@ -110,7 +131,10 @@ def _rebuild_features(record, history, helpers):
         return _unknown("CAUSAL_ANCHOR_MINUTE_PRICE_MISMATCH")
 
     # T0 minute is included for price/MA, weekly KD and MA-cross-day state.
-    through_t0 = [bar for bar in same_day if _minute(bar.get("minute")) <= rec]
+    through_t0_raw = [bar for bar in same_day if _minute(bar.get("minute")) <= rec]
+    through_t0 = _normalize_minute_rows(through_t0_raw)
+    if through_t0 is None:
+        return _unknown("INVALID_AS_OF_MINUTE_TIME")
     rows = append_partial_day(history, through_t0, day)
     if rows is None:
         return _unknown("AS_OF_PARTIAL_DAY_INVALID")
@@ -130,7 +154,10 @@ def _rebuild_features(record, history, helpers):
             result[f"price_vs_ma{period}"] = _position(price, value)
 
     # Match line_quality_hint_v1: recognition minute is strictly excluded from OSC.
-    before_t0 = [bar for bar in same_day if _minute(bar.get("minute")) < rec]
+    before_t0_raw = [bar for bar in same_day if _minute(bar.get("minute")) < rec]
+    before_t0 = _normalize_minute_rows(before_t0_raw)
+    if before_t0 is None:
+        return _unknown("INVALID_PRE_RECOGNITION_MINUTE_TIME")
     osc_rows = append_partial_day(history, before_t0, day) if before_t0 else None
     if osc_rows is None:
         osc_rows = history
