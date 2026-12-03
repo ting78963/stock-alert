@@ -34,7 +34,7 @@ class RapidUpsideAndMarketPotentialTests(unittest.TestCase):
                 path = run / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if relative.endswith(".csv"):
-                    path.write_text("header\\n", encoding="utf-8")
+                    path.write_text("header\n", encoding="utf-8")
                 else:
                     path.mkdir(exist_ok=True)
             helper = root / "quality_profit_target_research_v1.py"
