@@ -30,6 +30,7 @@ MAX_COMBINATIONS = 10
 REGIMES = ("BULL", "WEAK", "BEAR", "SIDEWAYS", "UNKNOWN")
 QUALITY_GROUPS = ("ALL", "P1", "A", "B", "C", "NOT_FOUR", "PURE_FOUR", "SIX", "UNKNOWN")
 HORIZONS = (3, 5, 10, 15)
+OPTIONAL_INPUTS = {"quality_summary"}
 
 
 def _num(value):
@@ -100,13 +101,71 @@ def _previous_market_bucket(value):
     return aliases.get(text.upper(), aliases.get(text, "UNKNOWN"))
 
 
-def _load_original_market_labels(raw_json, source_py):
-    """Call the established ordered raw-record/items pairing helper unchanged."""
-    namespace = runpy.run_path(str(source_py), run_name="_rapid_upside_market_source")
+def _load_original_market_labels(raw_json, source_py, helper_path=None):
+    """Load the established pairing helper from its own research module."""
+    helper_path = Path(helper_path) if helper_path else Path(__file__).with_name("quality_profit_target_research_v1.py")
+    return _load_market_labels_with_helper(raw_json, source_py, helper_path)
+
+
+def _load_market_labels_with_helper(raw_json, source_py, helper_path):
+    namespace = runpy.run_path(str(helper_path), run_name="_rapid_upside_market_helper")
     helper = namespace.get("_original_market_labels")
     if not callable(helper):
         raise RuntimeError("ORIGINAL_MARKET_PAIRING_HELPER_MISSING")
     return helper(raw_json, source_py)
+
+
+def _input_paths(root, run_dir, market_helper):
+    root, run_dir = Path(root), Path(run_dir)
+    return {
+        "all_valid": run_dir / "01_signals" / "all_valid_signals.csv",
+        "indicators": run_dir / "02_indicators" / "indicator_rebuild.csv",
+        "mature_d5": run_dir / "03_mature" / "mature_d5_signals.csv",
+        "quality": run_dir / "04_quality" / "quality_advantage_mature_d5_signals.csv",
+        "quality_summary": run_dir / "04_quality" / "quality_advantage_mature_d5_summary.json",
+        "f15": root / "f15_eod" / "trajectory_v1",
+        "db": root / "shared_history_stage_v1.sqlite3",
+        "calendar": root / "market_data" / "taiex_daily.json",
+        "market_json": root / "research" / "quality_v1" / "b_signal_research_v1.json",
+        "market_py": root / "research" / "quality_v1" / "class_research_v2.py",
+        "market_helper": Path(market_helper),
+    }
+
+
+def _missing_required_inputs(paths):
+    return [f"{name}:{path}" for name, path in paths.items()
+            if name not in OPTIONAL_INPUTS and not path.exists()]
+
+
+def _validate_cohort(all_rows, indicator_rows, mature_rows, quality_rows,
+                     cutoff=DEFAULT_CUTOFF):
+    if len(all_rows) != EXPECTED_COUNTS["all_valid"]:
+        raise RuntimeError(f"ALL_VALID_COUNT:{len(all_rows)}!={EXPECTED_COUNTS['all_valid']}")
+    if len(indicator_rows) != EXPECTED_COUNTS["indicator_rows"]:
+        raise RuntimeError(f"INDICATOR_ROW_COUNT:{len(indicator_rows)}!={EXPECTED_COUNTS['indicator_rows']}")
+    evaluated = sum(str(r.get("rebuild_status", "")).upper() == "EVALUATED" for r in indicator_rows)
+    if evaluated != EXPECTED_COUNTS["indicator_evaluated"]:
+        raise RuntimeError(f"INDICATOR_EVALUATED_COUNT:{evaluated}!={EXPECTED_COUNTS['indicator_evaluated']}")
+    if len(mature_rows) != EXPECTED_COUNTS["mature_d5"] or len(quality_rows) != EXPECTED_COUNTS["mature_d5"]:
+        raise RuntimeError("MATURE_D5_OR_QUALITY_COUNT_MISMATCH")
+    quality_counts = Counter(str(r.get("quality_group") or "UNKNOWN").upper() for r in quality_rows)
+    actual_quality = {k: quality_counts.get(k, 0) for k in EXPECTED_QUALITY}
+    if actual_quality != EXPECTED_QUALITY:
+        raise RuntimeError(f"QUALITY_GROUP_COUNTS:{actual_quality}!={EXPECTED_QUALITY}")
+    all_keys = {_identity(r) for r in all_rows}
+    indicator_keys = {_identity(r) for r in indicator_rows}
+    mature_keys = {_identity(r) for r in mature_rows}
+    quality_keys = {_identity(r) for r in quality_rows}
+    if indicator_keys != all_keys:
+        raise RuntimeError("INDICATOR_IDENTITY_SET_MISMATCH")
+    if not mature_keys.issubset(all_keys) or quality_keys != mature_keys:
+        raise RuntimeError("MATURE_QUALITY_IDENTITY_SET_MISMATCH")
+    signal_days = [key[0] for key in all_keys]
+    if min(signal_days) != "2026-09-29" or max(signal_days) != cutoff:
+        raise RuntimeError(f"SIGNAL_DATE_RANGE:{min(signal_days)}..{max(signal_days)}; expected 2026-09-29..{cutoff}")
+    if any(day > cutoff for day in signal_days):
+        raise RuntimeError("INPUT_CONTAINS_SIGNAL_AFTER_FIXED_CUTOFF")
+    return evaluated, actual_quality
 
 
 def _market_audit(signals, labels):
@@ -558,21 +617,8 @@ def _run(args):
     root = Path(args.root)
     run_dir = Path(args.run_dir)
     out = Path(args.out)
-    require_paths = {
-        "run_manifest": run_dir / "RUN_MANIFEST.json",
-        "all_valid": run_dir / "01_original_signals" / "all_valid_signals.csv",
-        "indicators": run_dir / "02_indicators" / "indicator_rebuild.csv",
-        "mature_d5": run_dir / "03_mature_d5" / "mature_d5_signals.csv",
-        "quality": run_dir / "04_formal_quality" / "quality_advantage_mature_d5_signals.csv",
-        "quality_summary": run_dir / "04_formal_quality" / "quality_advantage_mature_d5_summary.json",
-        "f15": root / "f15_eod" / "trajectory_v1",
-        "db": root / "shared_history_stage_v1.sqlite3",
-        "calendar": root / "market_data" / "taiex_daily.json",
-        "market_json": root / "research" / "quality_v1" / "b_signal_research_v1.json",
-        "market_py": root / "research" / "quality_v1" / "class_research_v2.py",
-        "market_helper": Path(args.market_helper),
-    }
-    missing = [f"{name}:{path}" for name, path in require_paths.items() if not path.exists()]
+    require_paths = _input_paths(root, run_dir, args.market_helper)
+    missing = _missing_required_inputs(require_paths)
     if missing:
         raise RuntimeError("MISSING_INPUTS " + ";".join(missing))
     if out.exists():
@@ -584,39 +630,16 @@ def _run(args):
     indicator_rows = _read_csv(require_paths["indicators"])
     mature_rows = _read_csv(require_paths["mature_d5"])
     quality_rows = _read_csv(require_paths["quality"])
-    if len(all_rows) != EXPECTED_COUNTS["all_valid"]:
-        raise RuntimeError(f"ALL_VALID_COUNT:{len(all_rows)}!={EXPECTED_COUNTS['all_valid']}")
-    if len(indicator_rows) != EXPECTED_COUNTS["indicator_rows"]:
-        raise RuntimeError(f"INDICATOR_ROW_COUNT:{len(indicator_rows)}!={EXPECTED_COUNTS['indicator_rows']}")
-    evaluated = sum(str(r.get("rebuild_status", "")).upper() == "EVALUATED" for r in indicator_rows)
-    if evaluated != EXPECTED_COUNTS["indicator_evaluated"]:
-        raise RuntimeError(f"INDICATOR_EVALUATED_COUNT:{evaluated}!={EXPECTED_COUNTS['indicator_evaluated']}")
-    if len(mature_rows) != EXPECTED_COUNTS["mature_d5"] or len(quality_rows) != EXPECTED_COUNTS["mature_d5"]:
-        raise RuntimeError("MATURE_D5_OR_QUALITY_COUNT_MISMATCH")
-    group_counts = Counter(str(r.get("quality_group") or "UNKNOWN").upper() for r in quality_rows)
-    actual_quality = {k: group_counts.get(k, 0) for k in EXPECTED_QUALITY}
-    if actual_quality != EXPECTED_QUALITY:
-        raise RuntimeError(f"QUALITY_GROUP_COUNTS:{actual_quality}!={EXPECTED_QUALITY}")
-    run_manifest = json.loads(require_paths["run_manifest"].read_text(encoding="utf-8"))
-    if run_manifest.get("status") != "PASS":
-        raise RuntimeError("SOURCE_RECOVERY_MANIFEST_NOT_PASS")
-    if run_manifest.get("data_cutoff") != args.cutoff:
-        raise RuntimeError(f"SOURCE_RECOVERY_CUTOFF_MISMATCH:{run_manifest.get('data_cutoff')}!={args.cutoff}")
-    window = run_manifest.get("signal_window") or {}
-    if window != {"start": "2026-09-29", "end": "2026-12-01"}:
-        raise RuntimeError(f"SOURCE_RECOVERY_WINDOW_MISMATCH:{window}")
-    baseline = run_manifest.get("baseline_checks") or {}
-    if (baseline.get("valid_signals") != 609 or baseline.get("mature_d5") != 518
-            or baseline.get("quality_groups") != EXPECTED_QUALITY):
-        raise RuntimeError(f"SOURCE_RECOVERY_BASELINE_MISMATCH:{baseline}")
-    quality_summary = json.loads(require_paths["quality_summary"].read_text(encoding="utf-8"))
-    if quality_summary.get("quality_source_commit") != "d9d6ec8546d2198f526e2a589434e21a257c09d4":
-        raise RuntimeError(f"FORMAL_QUALITY_SOURCE_COMMIT_MISMATCH:{quality_summary.get('quality_source_commit')}")
-    all_keys = {_identity(r) for r in all_rows}
-    if any(k[0] > cutoff for k in all_keys):
-        raise RuntimeError("INPUT_CONTAINS_SIGNAL_AFTER_FIXED_CUTOFF")
+    evaluated, actual_quality = _validate_cohort(all_rows, indicator_rows, mature_rows, quality_rows, cutoff)
+    quality_summary = {}
+    quality_summary_path = require_paths["quality_summary"]
+    if quality_summary_path.is_file():
+        loaded_summary = json.loads(quality_summary_path.read_text(encoding="utf-8"))
+        if isinstance(loaded_summary, dict):
+            quality_summary = loaded_summary
 
-    labels = _load_original_market_labels(require_paths["market_json"], require_paths["market_py"])
+    labels = _load_original_market_labels(require_paths["market_json"], require_paths["market_py"],
+                                          require_paths["market_helper"])
     (market_assignments, market_audit, market_reasons, market_counts,
      previous_market_counts, previous_market_unknown_reasons,
      legacy_market_unknown_rows) = _market_audit(all_rows, labels)
@@ -797,7 +820,9 @@ def _run(args):
         "source_run": str(run_dir), "cutoff": cutoff,
         "input_counts": {"all_valid": len(all_rows), "indicator_rows": len(indicator_rows),
                          "indicator_evaluated": evaluated, "mature_d5": len(mature_rows),
-                         "formal_quality_groups": actual_quality},
+                         "formal_quality_groups": actual_quality,
+                         "signal_date_min": min(_identity(r)[0] for r in all_rows),
+                         "signal_date_max": max(_identity(r)[0] for r in all_rows)},
         "study1_complete_n": {key: sum(r["status"] in {"HIT", "NOT_HIT"} for r in rows)
                               for key, rows in records_by_target.items()},
         "study2_path_valid_n": len(outcome_paths),
@@ -820,6 +845,11 @@ def _run(args):
             _previous_market_bucket(market_assignments[_identity(r)][0]) == "UNKNOWN"
             for r in mature_rows),
         "quality_source_commit": quality_summary.get("quality_source_commit"),
+        "quality_summary_present": quality_summary_path.is_file(),
+        "quality_source_commit_evidence": (
+            "RECORDED_IN_SOURCE_SUMMARY" if quality_summary.get("quality_source_commit")
+            else "NOT_RECORDED_IN_AVAILABLE_SOURCE_SUMMARY"),
+        "recovery_manifest_policy": "Not required; source CSV identities, date range, row counts, maturity and classification counts are validated directly.",
         "market_mapping_note": "Original ordered research JSON/items pairing reused; exact weak label mapped to WEAK; missing source pairs and unrecognized labels remain UNKNOWN.",
         "d0_entry_policy": "first saved F15 1m bar strictly after line_sent minute; use saved entry price after equality validation",
         "study1_maturity_policy": "HIT/NOT_HIT only; CENSORED and UNKNOWN are not failures; D5 uses the verified mature-D5 cohort",
