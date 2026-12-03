@@ -7,7 +7,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from research.quality_indicator_rebuild_v1 import (
-    _key, _outcome_summary, _rebuild_features, _statistics, _unknown, run,
+    _key, _normalize_minute_rows, _outcome_summary, _rebuild_features,
+    _statistics, _unknown, run,
 )
 
 
@@ -32,6 +33,46 @@ def _helpers(root):
 
 
 class QualityIndicatorRebuildV1Tests(unittest.TestCase):
+    def test_minute_time_normalizer_accepts_hhmm_seconds_and_mixed_rows(self):
+        original = [
+            {"minute": "09:00", "close": 1},
+            {"minute": "09:01:00", "close": 2},
+            {"minute": "09:02", "close": 3},
+        ]
+        normalized = _normalize_minute_rows(original)
+        self.assertEqual([row["minute"] for row in normalized],
+                         ["09:00:00", "09:01:00", "09:02:00"])
+        self.assertEqual([row["minute"] for row in original],
+                         ["09:00", "09:01:00", "09:02"])
+
+    def test_rebuild_normalizes_both_t0_and_pre_t0_without_osc_lookahead(self):
+        root = Path(__file__).resolve().parents[1]
+        history = _history()
+        base = {"identity": {"date": "2026-12-01", "stock_id": "2330",
+                              "signal_class": "A", "recognition_time": "10:00"},
+                "causal_anchor": {"recognition_price": 101.0},
+                "trajectory_raw_1m": [
+                    {"date": "2026-12-01", "minute": "09:59:00", "open": 99,
+                     "high": 101, "low": 98, "close": 100},
+                    {"date": "2026-12-01", "minute": "10:00", "open": 100,
+                     "high": 102, "low": 99, "close": 101},
+                    {"date": "2026-12-01", "minute": "10:01:00", "open": 102,
+                     "high": 104, "low": 101, "close": 103},
+                ]}
+        result = _rebuild_features(base, history, _helpers(root))
+        self.assertEqual(result["rebuild_status"], "EVALUATED")
+        self.assertIsNotNone(result["osc"])
+        self.assertEqual([row["minute"] for row in base["trajectory_raw_1m"]],
+                         ["09:59:00", "10:00", "10:01:00"])
+
+        changed_t0 = json.loads(json.dumps(base))
+        changed_t0["trajectory_raw_1m"][1]["close"] = 200
+        changed_t0["trajectory_raw_1m"][1]["high"] = 200
+        changed_t0["causal_anchor"]["recognition_price"] = 200
+        changed_result = _rebuild_features(changed_t0, history, _helpers(root))
+        self.assertEqual(result["osc"], changed_result["osc"])
+        self.assertEqual(result["osc_delta"], changed_result["osc_delta"])
+
     def test_identity_key_uses_existing_outcome_csv_fields(self):
         self.assertEqual(_key({"date": "2026-12-01", "stock_id": "2330",
                                "signal_type": "A", "recognition_time": "10:15:00"}),
