@@ -89,7 +89,7 @@ class RapidUpsideAndMarketPotentialTests(unittest.TestCase):
                 "entry_time": "2026-12-02 09:00", "stock_id": "2330",
                 "date": "2026-12-02", "signal_class": "A"}]}), encoding="utf-8")
             source_py = root / "class_research_v2.py"
-            source_py.write_text("items = [{'date':'2026-12-02','signal':'A','market':'弱勢'}]\\n",
+            source_py.write_text("items = [{'date':'2026-12-02','signal':'A','market':'弱勢'}]\n",
                                  encoding="utf-8")
             helper = Path(__file__).resolve().parents[1] / "research" / "quality_profit_target_research_v1.py"
             labels = _load_original_market_labels(raw_json, source_py, helper)
