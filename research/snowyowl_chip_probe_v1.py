@@ -33,6 +33,15 @@ FIELDS = (
 )
 
 
+class ProbeFailure(Exception):
+    """A sanitized failure marker; never stores or exposes exception text."""
+
+    def __init__(self, stage, error_type):
+        super().__init__(stage, error_type)
+        self.stage = stage
+        self.error_type = error_type
+
+
 def _date_text(value):
     if isinstance(value, datetime):
         return value.date().isoformat()
@@ -174,15 +183,28 @@ def run_probe():
     account = os.environ.get("SNOWYOWL_ACCOUNT", "")
     password = os.environ.get("SNOWYOWL_PASSWORD", "")
     if not account or not password:
-        raise RuntimeError("MISSING_REQUIRED_GITHUB_SECRETS")
+        print("STAGE=SECRETS STATUS=FAIL ERROR_TYPE=MissingSecret")
+        print("OVERALL_STATUS=FAIL")
+        return 1
 
     job_epoch = _number(os.environ.get("SNOWYOWL_JOB_START_EPOCH"))
     install_seconds = os.environ.get("SNOWYOWL_INSTALL_SECONDS", "UNKNOWN")
     print("SNOWYOWL CHIP PROBE v1")
-    print("PACKAGE_VERSION=" + importlib.metadata.version("SnowyOwlStrategy"))
+    try:
+        package_version = importlib.metadata.version("SnowyOwlStrategy")
+    except Exception as exc:
+        print("STAGE=PACKAGE_IMPORT STATUS=FAIL ERROR_TYPE=" + type(exc).__name__)
+        print("OVERALL_STATUS=FAIL")
+        return 1
+    print("PACKAGE_VERSION=" + package_version)
     print("INSTALL_SECONDS=" + str(install_seconds))
 
-    import snowyowl
+    try:
+        import snowyowl
+    except Exception as exc:
+        print("STAGE=PACKAGE_IMPORT STATUS=FAIL ERROR_TYPE=" + type(exc).__name__)
+        print("OVERALL_STATUS=FAIL")
+        return 1
     package_dir = Path(snowyowl.__file__).resolve().parent
     package_bytes_before_login = _tree_bytes(package_dir)
     login_started = time.monotonic()
@@ -190,11 +212,14 @@ def run_probe():
         api, _ = _login(account, password)
     except Exception as exc:
         # Never echo exception text: third-party errors can contain credentials.
-        raise RuntimeError("LOGIN_FAILED:" + type(exc).__name__) from None
+        print("STAGE=LOGIN STATUS=FAIL ERROR_TYPE=" + type(exc).__name__)
+        print("OVERALL_STATUS=FAIL")
+        return 1
     login_seconds = time.monotonic() - login_started
     print(f"LOGIN_STATUS=OK LOGIN_SECONDS={login_seconds:.3f}")
 
-    for field, expected in FIELDS:
+    for index, (field, expected) in enumerate(FIELDS, start=1):
+        stage = f"MSMP_{index}D"
         matrix = None
         matrix_started = time.monotonic()
         try:
@@ -208,7 +233,10 @@ def run_probe():
             report["rss_peak_bytes"] = _peak_rss_bytes()
             print("MATRIX=" + json.dumps(report, ensure_ascii=False, sort_keys=True))
         except Exception as exc:
-            print("MATRIX_ERROR=" + json.dumps({"field": field, "error_type": type(exc).__name__}, ensure_ascii=False))
+            # Fail fast: do not continue fetching matrices after a failed stage.
+            print(f"STAGE={stage} STATUS=FAIL ERROR_TYPE={type(exc).__name__}")
+            print("OVERALL_STATUS=FAIL")
+            return 1
         finally:
             del matrix
             gc.collect()
@@ -228,12 +256,15 @@ def run_probe():
         "rss_peak_bytes": _peak_rss_bytes(),
         "total_seconds_including_install": round(total_seconds, 3),
     }, ensure_ascii=False, sort_keys=True))
+    print("OVERALL_STATUS=PASS")
+    return 0
 
 
 if __name__ == "__main__":
     try:
-        run_probe()
+        raise SystemExit(run_probe())
     except Exception as exc:
-        # Error class only; do not leak exception text or credential material.
-        print("PROBE_FAILED=" + type(exc).__name__)
+        # Catch unexpected failures without exposing third-party exception text.
+        print("STAGE=UNEXPECTED STATUS=FAIL ERROR_TYPE=" + type(exc).__name__)
+        print("OVERALL_STATUS=FAIL")
         raise SystemExit(1)

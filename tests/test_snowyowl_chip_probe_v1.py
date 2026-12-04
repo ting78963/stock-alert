@@ -1,7 +1,14 @@
+import contextlib
+import io
 import math
+import os
+import sys
+import types
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
+from research import snowyowl_chip_probe_v1 as probe
 from research.snowyowl_chip_probe_v1 import inspect_matrix
 
 
@@ -111,6 +118,40 @@ class ChipProbeMatrixTests(unittest.TestCase):
     def test_empty_matrix_is_explicit(self):
         result = inspect_matrix(FakeFrame([], ["2330"], []), -7.75)
         self.assertEqual(result["status"], "EMPTY_OR_INVALID_MATRIX")
+
+    def test_matrix_failure_marks_overall_fail_without_leaking_error_or_fetching_next(self):
+        class FailingMSMP:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, table, field):
+                self.calls.append((table, field))
+                raise RuntimeError("private-account private-password token-value")
+
+        msmp = FailingMSMP()
+        fake_api = types.SimpleNamespace(MSMP=msmp)
+        fake_snowyowl = types.ModuleType("snowyowl")
+        fake_snowyowl.__file__ = probe.__file__
+        output = io.StringIO()
+        env = {
+            "SNOWYOWL_ACCOUNT": "private-account",
+            "SNOWYOWL_PASSWORD": "private-password",
+        }
+        with patch.dict(os.environ, env, clear=False), \
+             patch.object(probe.importlib.metadata, "version", return_value="1.0.4"), \
+             patch.dict(sys.modules, {"snowyowl": fake_snowyowl}), \
+             patch.object(probe, "_login", return_value=(fake_api, probe.Path(probe.__file__).parent)), \
+             contextlib.redirect_stdout(output):
+            status = probe.run_probe()
+
+        rendered = output.getvalue()
+        self.assertEqual(status, 1)
+        self.assertEqual(msmp.calls, [(probe.TABLE, probe.FIELDS[0][0])])
+        self.assertIn("STAGE=MSMP_1D STATUS=FAIL ERROR_TYPE=RuntimeError", rendered)
+        self.assertIn("OVERALL_STATUS=FAIL", rendered)
+        self.assertNotIn("private-account", rendered)
+        self.assertNotIn("private-password", rendered)
+        self.assertNotIn("token-value", rendered)
 
 
 if __name__ == "__main__":
