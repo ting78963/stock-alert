@@ -8,6 +8,7 @@ from research.quality_gain_6_7_independence_v1 import (
     _identity,
     _market_assignments,
     _mfe_statistics,
+    _read_detail_csv,
     _target_statistics,
 )
 
@@ -57,6 +58,17 @@ class TargetStatisticsTests(unittest.TestCase):
 
 
 class MfeClassificationTests(unittest.TestCase):
+    def test_detail_reader_allows_each_horizon_once_per_signal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "detail.csv"
+            header = "date,stock_id,signal_class,recognition_time,horizon\n"
+            rows = "".join(f"2026-10-01,1111,A,10:01,{h}\n" for h in ("D3", "D5", "D10", "D15"))
+            path.write_text(header + rows, encoding="utf-8")
+            self.assertEqual(len(_read_detail_csv(path)), 4)
+            path.write_text(header + rows + "2026-10-01,1111,A,10:01,D3\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "DUPLICATE_MFE_DETAIL_IDENTITY_HORIZON"):
+                _read_detail_csv(path)
+
     def test_authoritative_quality_and_market_groups_override_saved_detail_labels(self):
         detail = [
             {"date": "2026-10-01", "stock_id": "1111", "signal_class": "A", "recognition_time": "10:01",

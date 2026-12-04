@@ -53,6 +53,18 @@ def _read_csv(path):
     return rows
 
 
+def _read_detail_csv(path):
+    """Read the per-signal *per-horizon* table (one signal has four rows)."""
+    with Path(path).open(newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    keys = [(_identity(row), str(row.get("horizon", "")).upper()) for row in rows]
+    if any(identity is None or horizon not in HORIZONS for identity, horizon in keys):
+        raise RuntimeError(f"INVALID_MFE_DETAIL_IDENTITY_OR_HORIZON:{path}")
+    if len(keys) != len(set(keys)):
+        raise RuntimeError(f"DUPLICATE_MFE_DETAIL_IDENTITY_HORIZON:{path}")
+    return rows
+
+
 def _gain_bucket(value):
     try:
         x = float(value)
@@ -378,7 +390,7 @@ def run(run_dir, base_study, root=ROOT_DEFAULT, market_helper=None, out=None):
     targets = _target_rows(all_rows, indicators, mature, quality_by_id, market_by_id)
     target_table, daily_rows = _target_statistics(targets)
     gain_by_id = {_identity(r): _gain_bucket(r.get("recognition_gain_pct")) for r in all_rows}
-    mfe_rows = _mfe_statistics(_read_csv(paths["mfe_detail"]), gain_by_id,
+    mfe_rows = _mfe_statistics(_read_detail_csv(paths["mfe_detail"]), gain_by_id,
                                quality_by_id, market_by_id)
     out = Path(out) if out else root / "research" / "quality_exploratory_v1" / "gain_6_7_independence"
     if out.exists():
