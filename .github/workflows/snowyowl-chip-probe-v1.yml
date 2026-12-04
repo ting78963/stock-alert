@@ -1,0 +1,54 @@
+name: SnowyOwl chip concentration probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Manual SnowyOwl MSMP probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check required secrets without displaying them
+        shell: bash
+        env:
+          SNOWYOWL_ACCOUNT: ${{ secrets.SNOWYOWL_ACCOUNT }}
+          SNOWYOWL_PASSWORD: ${{ secrets.SNOWYOWL_PASSWORD }}
+        run: |
+          set +x
+          if [[ -z "${SNOWYOWL_ACCOUNT:-}" || -z "${SNOWYOWL_PASSWORD:-}" ]]; then
+            echo "::error::Configure SNOWYOWL_ACCOUNT and SNOWYOWL_PASSWORD in repository Actions secrets."
+            exit 1
+          fi
+          echo "Required secret names are present. Values are not printed."
+
+      - name: Check out selected research ref
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install official SnowyOwl package and measure installation
+        shell: bash
+        run: |
+          set +x
+          echo "SNOWYOWL_JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+          install_start=$(date +%s)
+          python -m pip install --disable-pip-version-check "SnowyOwlStrategy==1.0.4"
+          install_end=$(date +%s)
+          echo "SNOWYOWL_INSTALL_SECONDS=$((install_end-install_start))" >> "$GITHUB_ENV"
+          python -c 'import importlib.metadata as m; print("SNOWYOWL_INSTALLED_VERSION=" + m.version("SnowyOwlStrategy"))'
+
+      - name: Log in and read the three MSMP matrices sequentially
+        shell: bash
+        env:
+          SNOWYOWL_ACCOUNT: ${{ secrets.SNOWYOWL_ACCOUNT }}
+          SNOWYOWL_PASSWORD: ${{ secrets.SNOWYOWL_PASSWORD }}
+        run: |
+          set +x
+          python research/snowyowl_chip_probe_v1.py
