@@ -1,9 +1,12 @@
 import unittest
+import tempfile
+from pathlib import Path
 
 from research.quality_gain_6_7_independence_v1 import (
     _date_concentration,
     _gain_bucket,
     _identity,
+    _market_assignments,
     _mfe_statistics,
     _target_statistics,
 )
@@ -82,6 +85,23 @@ class MfeClassificationTests(unittest.TestCase):
                        and r["stratum"] == "UNKNOWN" and r["gain_bucket"] == "5-6%")
         self.assertEqual(unknown["n"], 1)
         self.assertNotIn("NOT_IN_MATURE_QUALITY_COHORT", {r["stratum"] for r in rows if r["dimension"] == "QUALITY_GROUP"})
+
+    def test_original_market_pairing_is_loaded_from_helper_argument(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            helper = root / "helper.py"
+            helper.write_text(
+                "def _original_market_labels(raw_json, source_py):\n"
+                "    return {('2026-10-01', '1111', 'A'): '弱勢'}\n",
+                encoding="utf-8")
+            source_py = root / "class_research_v2.py"
+            source_py.write_text("# pairing source\n", encoding="utf-8")
+            raw_json = root / "market.json"
+            raw_json.write_text("{}", encoding="utf-8")
+            signal = {"date": "2026-10-01", "stock_id": "1111", "signal_type": "A",
+                      "recognition_time": "10:01"}
+            labels, _ = _market_assignments([signal], raw_json, source_py, helper)
+            self.assertEqual(labels[_identity(signal)], ("弱勢", "WEAK", ""))
 
 
 class DateConcentrationTests(unittest.TestCase):
