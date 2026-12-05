@@ -1,0 +1,56 @@
+name: SnowyOwl synthetic artifact transport
+
+on:
+  push:
+    branches:
+      - research/snowyowl-chip-sync-v1
+    paths:
+      - .github/workflows/snowyowl-chip-artifact-transport-v1.yml
+      - research/snowyowl_chip_artifact_transport_v1.py
+      - research/snowyowl_chip_sync_v1.py
+      - tests/test_snowyowl_chip_artifact_transport_v1.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  artifact-roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run isolated transport tests
+        run: python -m unittest -v tests.test_snowyowl_chip_artifact_transport_v1
+      - name: Create synthetic 1447-symbol snapshot
+        run: >-
+          python -m research.snowyowl_chip_artifact_transport_v1 make-synthetic
+          --output "$RUNNER_TEMP/chip_concentration_latest.json"
+          --trade-date 2026-12-04 --count 1447
+      - name: Prepare isolated SQLite file
+        run: >-
+          python -m research.snowyowl_chip_artifact_transport_v1 init-test-db
+          --db "$RUNNER_TEMP/chip-sync-test.sqlite3" --count 1447
+      - name: Upload private synthetic artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: snowyowl-chip-transport-synthetic
+          path: ${{ runner.temp }}/chip_concentration_latest.json
+          retention-days: 1
+          if-no-files-found: error
+      - name: Download artifact through GitHub REST and sync isolated SQLite
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: >-
+          python -m research.snowyowl_chip_artifact_transport_v1 pull-and-sync
+          --db "$RUNNER_TEMP/chip-sync-test.sqlite3"
+          --trade-date 2026-12-04 --count 1447
+          --artifact-name snowyowl-chip-transport-synthetic
+          --artifact-id "$ARTIFACT_ID" --require-synthetic
+
