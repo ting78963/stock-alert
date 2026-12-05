@@ -96,9 +96,9 @@ not a stable release time. No automated schedule should be activated yet.
 - Tests: **10 PASS, 0 FAIL, 0 ERROR** (`python -m unittest
   tests.test_snowyowl_chip_sync_v1`). They use two synthetic symbols and a
   temporary SQLite file, not production data.
-- Measured test wall time: 0.58 s (PowerShell process timing); test runner
-  reported 0.136 s.
-- Sampled peak working set: 18,087,936 bytes (about 17.25 MiB); 10 ms polling,
+- Measured test wall time: 0.580 s (PowerShell process timing); test runner
+  reported 0.126 s.
+- Sampled peak working set: 18,010,112 bytes (about 17.18 MiB); 10 ms polling,
   local Windows process, not the GitHub Actions or Render runtime.
 - SQLite footprint: temporary test DB only; no production disk usage or
   transfer payload size was measured.
