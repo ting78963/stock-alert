@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import tempfile
 import time
 from contextlib import closing
@@ -29,6 +30,7 @@ META_TABLE = "month_revenue_sync_meta"
 MAX_REQUESTS_PER_HOUR = 250
 MAX_REQUESTS_PER_RUN = 250
 MAX_REVENUE_DB_BYTES = 256 * 1024 * 1024
+MIN_DISK_RESERVE_BYTES = 150 * 1024 * 1024
 ARCHIVE_DB_MEMBER = "month_revenue.sqlite3"
 ARCHIVE_MANIFEST_MEMBER = "manifest.json"
 
@@ -371,15 +373,16 @@ def _db_hash(path: Path) -> str:
 def create_snapshot_archive(db_path: str | Path, output: str | Path,
                             symbols: Sequence[str], *, target_period: str,
                             as_of_date: str, data_class: str = "PROVIDER_SNAPSHOT",
-                            update_summary: Mapping | None = None) -> dict:
+                            update_summary: Mapping | None = None,
+                            updated_count: int | None = None) -> dict:
     """Create a repeatable private Artifact ZIP from a consistent SQLite backup."""
     ids = validate_symbols(symbols)
     _validate_snapshot_period(target_period, as_of_date)
     if data_class not in {"PROVIDER_SNAPSHOT", "SYNTHETIC_ONLY"}:
         raise MonthRevenueError("snapshot_data_class_invalid")
-    if (data_class == "PROVIDER_SNAPSHOT") != ((update_summary or {}).get("source") == "FinMind"):
-        if data_class == "PROVIDER_SNAPSHOT":
-            raise MonthRevenueError("provider_source_required")
+    if data_class == "PROVIDER_SNAPSHOT" and (update_summary or {}).get("source") not in {
+            "FinMind", "MOPS_T21_OPEN_DATA"}:
+        raise MonthRevenueError("provider_source_required")
     target = Path(db_path)
     if not target.is_file():
         raise MonthRevenueError("staging_database_missing")
@@ -392,14 +395,18 @@ def create_snapshot_archive(db_path: str | Path, output: str | Path,
                 src.backup(dst)
         if snapshot.stat().st_size > MAX_REVENUE_DB_BYTES:
             raise MonthRevenueError("snapshot_database_too_large")
+        observation = _manifest_observation((update_summary or {}).get("observation"))
         manifest = {
             "schema": SCHEMA, "source": (update_summary or {}).get("source", "SYNTHETIC"),
             "data_class": data_class, "as_of_date": date.fromisoformat(as_of_date).isoformat(),
             "target_period": target_period, "f10_symbol_count": len(ids),
             "f10_symbols_sha256": roster_sha256(ids),
-            "updated_count": len((update_summary or {}).get("updated_symbols", [])),
+            "updated_count": (int(updated_count) if updated_count is not None else
+                              len((update_summary or {}).get("updated_symbols", []))),
             "pending_count": len((update_summary or {}).get("pending_symbols", [])),
-            "failed_count": len((update_summary or {}).get("failed_symbols", [])),
+            "failed_count": int((update_summary or {}).get(
+                "failed_count", len((update_summary or {}).get("failed_symbols", [])))),
+            "observation": observation,
             "database_sha256": _db_hash(snapshot),
         }
         manifest_bytes = json.dumps(manifest, ensure_ascii=False, sort_keys=True,
@@ -416,8 +423,50 @@ def create_snapshot_archive(db_path: str | Path, output: str | Path,
     return manifest
 
 
+def _manifest_observation(value: object) -> dict | None:
+    """Keep only compact daily counts and source hashes in private metadata."""
+    if not isinstance(value, Mapping):
+        return None
+    markets = {}
+    source_markets = value.get("markets")
+    if isinstance(source_markets, Mapping):
+        for market, row in source_markets.items():
+            if market not in {"sii", "otc"} or not isinstance(row, Mapping):
+                continue
+            markets[market] = {key: row.get(key) for key in (
+                "status", "period", "prior_period", "valid_count", "prior_valid_count",
+                "new_filing_count", "current_correction_count", "prior_correction_count",
+                "provider_report_date", "source_sha256", "reason") if key in row}
+    coverage = value.get("f10_coverage")
+    safe_coverage = None
+    if isinstance(coverage, Mapping):
+        safe_coverage = {key: coverage.get(key) for key in (
+            "sii_unique", "otc_unique", "market_unique", "f10_total", "f10_covered",
+            "f10_coverage_pct") if key in coverage}
+        if "cross_market_overlap" in coverage:
+            safe_coverage["cross_market_overlap_count"] = len(coverage.get("cross_market_overlap") or [])
+        if "f10_missing" in coverage:
+            safe_coverage["f10_missing_count"] = len(coverage.get("f10_missing") or [])
+    return {"source": value.get("source"), "retrieved_on": value.get("retrieved_on"),
+            "markets": markets, "f10_coverage": safe_coverage}
+
+
 def _table_columns(conn: sqlite3.Connection, schema: str, table: str) -> tuple[str, ...]:
     return tuple(row[1] for row in conn.execute(f"PRAGMA {schema}.table_info({table})"))
+
+
+def _optional_nonnegative_int(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise MonthRevenueError("mops_observation_count_invalid")
+    try:
+        result = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise MonthRevenueError("mops_observation_count_invalid") from None
+    if result < 0 or str(result) != str(value):
+        raise MonthRevenueError("mops_observation_count_invalid")
+    return result
 
 
 def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
@@ -433,7 +482,8 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
         raise MonthRevenueError("snapshot_f10_count_mismatch")
     if manifest.get("f10_symbols_sha256") != roster_sha256(ids):
         raise MonthRevenueError("snapshot_f10_roster_mismatch")
-    if manifest.get("data_class") == "PROVIDER_SNAPSHOT" and manifest.get("source") != "FinMind":
+    if (manifest.get("data_class") == "PROVIDER_SNAPSHOT"
+            and manifest.get("source") not in {"FinMind", "MOPS_T21_OPEN_DATA"}):
         raise MonthRevenueError("snapshot_source_mismatch")
     if manifest.get("data_class") not in {"PROVIDER_SNAPSHOT", "SYNTHETIC_ONLY"}:
         raise MonthRevenueError("snapshot_data_class_invalid")
@@ -443,6 +493,16 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
         raise MonthRevenueError("database_path_missing")
     if source.stat().st_size > MAX_REVENUE_DB_BYTES:
         raise MonthRevenueError("snapshot_database_too_large")
+    # Keep the established 150 MiB persistent-disk reserve. The snapshot is
+    # staged separately, while SQLite may need a rollback journal comparable
+    # to the existing target size during the atomic merge.
+    try:
+        free_bytes = shutil.disk_usage(target.parent).free
+    except OSError:
+        raise MonthRevenueError("disk_space_unavailable") from None
+    required = MIN_DISK_RESERVE_BYTES + source.stat().st_size + target.stat().st_size
+    if free_bytes < required:
+        raise MonthRevenueError("disk_reserve_would_be_breached")
     conn = sqlite3.connect(str(target), timeout=10, isolation_level=None)
     try:
         conn.execute("PRAGMA busy_timeout=10000")
@@ -455,7 +515,13 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
             # have no trustworthy acquisition date and therefore become NULL.
             conn.execute(f"ALTER TABLE revenue_snapshot.{TABLE} "
                          "ADD COLUMN first_observed_date TEXT NULL")
-        elif source_columns != legacy_columns + ("first_observed_date",):
+            conn.execute(f"ALTER TABLE revenue_snapshot.{TABLE} "
+                         "ADD COLUMN source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'")
+        elif source_columns == legacy_columns + ("first_observed_date",):
+            conn.execute(f"ALTER TABLE revenue_snapshot.{TABLE} "
+                         "ADD COLUMN source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'")
+        elif source_columns not in (legacy_columns + ("first_observed_date", "source"),
+                                    legacy_columns + ("source", "first_observed_date")):
             raise MonthRevenueError("snapshot_table_schema_mismatch")
         source_count, distinct_count, min_day, max_day = conn.execute(
             f"SELECT COUNT(*),COUNT(DISTINCT stock_id),MIN(provider_date),MAX(provider_date) "
@@ -480,11 +546,14 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
                      "stock_id TEXT NOT NULL,revenue_year INTEGER NOT NULL,revenue_month INTEGER NOT NULL "
                      "CHECK(revenue_month BETWEEN 1 AND 12),provider_date TEXT NOT NULL,revenue REAL NOT NULL,"
                      "yoy_pct REAL NULL,mom_pct REAL NULL,months_high INTEGER NULL,create_time TEXT NULL,"
-                     "first_observed_date TEXT NULL,"
+                     "first_observed_date TEXT NULL,source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED',"
                      "PRIMARY KEY(stock_id,revenue_year,revenue_month))")
         target_columns = _table_columns(conn, "main", TABLE)
         if target_columns == legacy_columns:
             conn.execute(f"ALTER TABLE main.{TABLE} ADD COLUMN first_observed_date TEXT NULL")
+            conn.execute(f"ALTER TABLE main.{TABLE} ADD COLUMN source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'")
+        elif target_columns == legacy_columns + ("first_observed_date",):
+            conn.execute(f"ALTER TABLE main.{TABLE} ADD COLUMN source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'")
         if _table_columns(conn, "main", TABLE) != _table_columns(conn, "revenue_snapshot", TABLE):
             raise MonthRevenueError("target_table_schema_mismatch")
         conn.execute(f"CREATE TABLE IF NOT EXISTS main.{META_TABLE} (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -492,19 +561,65 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
         if existing_period and month_index(str(manifest["target_period"])) < month_index(existing_period[0]):
             raise MonthRevenueError("stale_revenue_snapshot")
         conn.execute(f"""INSERT INTO main.{TABLE}
-          SELECT stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,months_high,create_time,first_observed_date
+          SELECT stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,months_high,create_time,first_observed_date,source
           FROM revenue_snapshot.{TABLE}
           WHERE 1
           ON CONFLICT(stock_id,revenue_year,revenue_month) DO UPDATE SET
            provider_date=excluded.provider_date,revenue=excluded.revenue,yoy_pct=excluded.yoy_pct,
            mom_pct=excluded.mom_pct,months_high=excluded.months_high,create_time=excluded.create_time,
-           first_observed_date=COALESCE(main.{TABLE}.first_observed_date,excluded.first_observed_date)
+           first_observed_date=COALESCE(main.{TABLE}.first_observed_date,excluded.first_observed_date),
+           source=excluded.source
           WHERE excluded.provider_date>=main.{TABLE}.provider_date""")
         conn.execute(f"INSERT INTO main.{META_TABLE}(key,value) VALUES('target_period',?) "
                      f"ON CONFLICT(key) DO UPDATE SET value=excluded.value", (manifest["target_period"],))
         source_name = str(manifest.get("source") or "UNKNOWN")
         conn.execute(f"INSERT INTO main.{META_TABLE}(key,value) VALUES('source',?) "
                      f"ON CONFLICT(key) DO UPDATE SET value=excluded.value", (source_name,))
+        observation = manifest.get("observation")
+        observation_count = 0
+        if source_name == "MOPS_T21_OPEN_DATA" and isinstance(observation, Mapping):
+            observed_day = date.fromisoformat(str(observation.get("retrieved_on", day))).isoformat()
+            markets = observation.get("markets")
+            coverage = observation.get("f10_coverage")
+            f10_total = coverage.get("f10_total") if isinstance(coverage, Mapping) else None
+            conn.execute("""CREATE TABLE IF NOT EXISTS main.mops_daily_observation(
+              retrieved_on TEXT NOT NULL, market TEXT NOT NULL CHECK(market IN ('sii','otc')),
+              revenue_period TEXT NOT NULL, provider_report_date TEXT NULL,
+              status TEXT NOT NULL, f10_count INTEGER NULL, valid_count INTEGER NULL,
+              new_filing_count INTEGER NULL, current_correction_count INTEGER NULL,
+              prior_correction_count INTEGER NULL, source_sha256 TEXT NULL,
+              PRIMARY KEY(retrieved_on,market,revenue_period))""")
+            observation_rows = []
+            if isinstance(markets, Mapping):
+                for market in ("sii", "otc"):
+                    item = markets.get(market)
+                    if not isinstance(item, Mapping):
+                        continue
+                    period = str(item.get("period") or "UNKNOWN")
+                    if period != "UNKNOWN":
+                        month_index(period)
+                    digest = item.get("source_sha256")
+                    if digest is not None and (not isinstance(digest, str) or len(digest) != 64
+                                               or any(c not in "0123456789abcdef" for c in digest.lower())):
+                        raise MonthRevenueError("mops_observation_hash_invalid")
+                    report_date = item.get("provider_report_date")
+                    observation_rows.append((observed_day, market, period,
+                        str(report_date) if report_date is not None else None,
+                        str(item.get("status") or "UNKNOWN"),
+                        _optional_nonnegative_int(f10_total),
+                        _optional_nonnegative_int(item.get("valid_count")),
+                        _optional_nonnegative_int(item.get("new_filing_count")),
+                        _optional_nonnegative_int(item.get("current_correction_count")),
+                        _optional_nonnegative_int(item.get("prior_correction_count")), digest))
+            conn.executemany("""INSERT INTO main.mops_daily_observation VALUES(?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(retrieved_on,market,revenue_period) DO UPDATE SET
+              provider_report_date=excluded.provider_report_date,status=excluded.status,
+              f10_count=excluded.f10_count,valid_count=excluded.valid_count,
+              new_filing_count=excluded.new_filing_count,
+              current_correction_count=excluded.current_correction_count,
+              prior_correction_count=excluded.prior_correction_count,
+              source_sha256=excluded.source_sha256""", observation_rows)
+            observation_count = len(observation_rows)
         conn.commit()
         stored = conn.execute(f"SELECT COUNT(*) FROM main.{TABLE}").fetchone()[0]
         return {"status": "PASS", "source": source_name,
@@ -512,6 +627,7 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
                 "stored_rows": stored, "f10_symbols": len(ids),
                 "pending_count": int(manifest.get("pending_count", 0)),
                 "failed_count": int(manifest.get("failed_count", 0)),
+                "observation_rows": observation_count,
                 "snapshot_provider_date_range": [min_day, max_day]}
     except MonthRevenueError:
         if conn.in_transaction:

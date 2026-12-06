@@ -437,7 +437,7 @@ class MonthRevenueIntegrationTests(unittest.TestCase):
         self.assertEqual(data["modules"]["chip"]["status"], "failed")
         self.assertEqual(data["modules"]["revenue"]["status"], "done")
 
-    def test_flex_send_failure_is_terminal_and_holiday_skips_all_modules(self):
+    def test_flex_send_failure_is_terminal_and_holiday_still_checks_revenue(self):
         state = self.root / "report-failure.json"
         now = datetime(2026, 12, 4, 21, 0, tzinfo=TPE)
         result = daily_tick(now, state_path=state, is_trading_day=lambda _: True,
@@ -451,10 +451,12 @@ class MonthRevenueIntegrationTests(unittest.TestCase):
         holiday = self.root / "holiday.json"
         self.assertEqual(daily_tick(now, state_path=holiday, is_trading_day=lambda _: False,
             chip_update=lambda: self.fail("holiday must not update"),
-            revenue_update=lambda: self.fail("holiday must not update"),
-            sender=lambda _: self.fail("holiday must not report")), "closed")
+            revenue_update=lambda: {"symbols": 1, "updated": 1, "pending": 0,
+                                    "target_period": TARGET, "source": "MOPS 官方開放資料"},
+            sender=lambda card: self.assertIn("休市略過", json.dumps(card, ensure_ascii=False))),
+            "reported")
 
-    def test_calendar_lookup_failure_is_bounded_and_skips_that_day(self):
+    def test_calendar_lookup_failure_isolated_from_daily_revenue_observer(self):
         state = self.root / "calendar-failure.json"
         now = datetime(2026, 12, 4, 21, 0, tzinfo=TPE)
         clock = [1000]
@@ -464,19 +466,21 @@ class MonthRevenueIntegrationTests(unittest.TestCase):
             calls["calendar"] += 1
             raise OSError("calendar unavailable")
 
-        for expected in ("calendar_retry", "calendar_retry", "calendar_unknown_isolated"):
-            self.assertEqual(daily_tick(now, state_path=state, is_trading_day=broken_calendar,
-                chip_update=lambda: self.fail("calendar failure must not update"),
-                revenue_update=lambda: self.fail("calendar failure must not update"),
-                sender=lambda _: self.fail("calendar failure must not report"),
-                clock=lambda: clock[0]), expected)
-            clock[0] += 301
-        self.assertEqual(calls["calendar"], 3)
+        revenue_calls = []
+        result = daily_tick(now, state_path=state, is_trading_day=broken_calendar,
+            chip_update=lambda: self.fail("unknown calendar must not fetch chip data"),
+            revenue_update=lambda: revenue_calls.append("ran") or {
+                "symbols": 1, "updated": 1, "pending": 0, "target_period": TARGET,
+                "source": "MOPS 官方開放資料"},
+            sender=lambda card: self.assertIn("日曆未確認", json.dumps(card, ensure_ascii=False)),
+            clock=lambda: clock[0])
+        self.assertEqual(result, "reported")
+        self.assertEqual(calls["calendar"], 1)
+        self.assertEqual(revenue_calls, ["ran"])
         self.assertEqual(daily_tick(now, state_path=state, is_trading_day=broken_calendar,
             chip_update=lambda: self.fail("terminal for the day"),
             revenue_update=lambda: self.fail("terminal for the day"),
-            sender=lambda _: self.fail("terminal for the day"), clock=lambda: clock[0]),
-            "already_finalized")
+            sender=lambda _: self.fail("terminal for the day"), clock=lambda: clock[0]), "already_finalized")
 
     def test_opt_in_worker_hook_defaults_disabled_and_does_not_touch_core(self):
         from research.monthly_maintenance_report_v1 import enabled_worker_tick
@@ -491,6 +495,13 @@ class MonthRevenueIntegrationTests(unittest.TestCase):
         workflow = workflow_template.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", workflow)
         self.assertNotIn("schedule:", workflow)
+        daily_template = (Path(__file__).resolve().parents[1] / "research" / "workflows" /
+                          "daily-financial-chip-maintenance-v1.yml.template")
+        daily = daily_template.read_text(encoding="utf-8")
+        self.assertIn("0 13 * * *", daily)
+        self.assertIn("jobs:\n  revenue:", daily)
+        self.assertIn("\n  chip:", daily)
+        self.assertNotIn("needs: [revenue]", daily)
         self.assertIn("SYNTHETIC_ONLY", (Path(__file__).resolve().parents[1] /
                      "research" / "month_revenue_daily_v1.py").read_text(encoding="utf-8"))
 

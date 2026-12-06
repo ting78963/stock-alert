@@ -77,7 +77,8 @@ def _extract(raw: bytes, directory: Path) -> tuple[Path, dict]:
         raise RevenueArtifactError("artifact_schema_invalid")
     if manifest.get("data_class") not in {"PROVIDER_SNAPSHOT", "SYNTHETIC_ONLY"}:
         raise RevenueArtifactError("artifact_data_class_invalid")
-    if manifest.get("data_class") == "PROVIDER_SNAPSHOT" and manifest.get("source") != "FinMind":
+    if (manifest.get("data_class") == "PROVIDER_SNAPSHOT"
+            and manifest.get("source") not in {"FinMind", "MOPS_T21_OPEN_DATA"}):
         raise RevenueArtifactError("artifact_source_invalid")
     try:
         date.fromisoformat(str(manifest.get("as_of_date")))
@@ -104,6 +105,7 @@ def pull_latest_and_merge(target_db: str | Path, f10_db: str | Path, repo: str,
             merged = merge_snapshot_db(target_db, snapshot_db, manifest, symbols,
                                        expected_as_of_date)
         return {**merged, "artifact_id": artifact_id,
+                "observation": manifest.get("observation"),
                 "archive_bytes": len(raw), "data_class": manifest["data_class"]}
     except RevenueArtifactError:
         raise
@@ -146,5 +148,10 @@ def restore_latest_staging_db(destination: str | Path, repo: str, artifact_name:
                 "database_bytes": target.stat().st_size}
     except RevenueArtifactError:
         raise
+    except ArtifactTransportError as exc:
+        code = exc.args[0] if exc.args else "artifact_restore_failed"
+        if code == "no_usable_artifact_found":
+            raise RevenueArtifactError("no_prior_artifact_found") from None
+        raise RevenueArtifactError("previous_snapshot_restore_failed") from None
     except Exception:
         raise RevenueArtifactError("previous_snapshot_restore_failed") from None

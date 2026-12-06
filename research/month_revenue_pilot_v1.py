@@ -173,6 +173,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
           months_high INTEGER NULL,
           create_time TEXT NULL,
           first_observed_date TEXT NULL,
+          source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED',
           PRIMARY KEY(stock_id, revenue_year, revenue_month)
         )
     """)
@@ -180,6 +181,9 @@ def _create_schema(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(stock_month_revenue)")}
     if "first_observed_date" not in columns:
         conn.execute("ALTER TABLE stock_month_revenue ADD COLUMN first_observed_date TEXT NULL")
+        columns.add("first_observed_date")
+    if "source" not in columns:
+        conn.execute("ALTER TABLE stock_month_revenue ADD COLUMN source TEXT NOT NULL DEFAULT 'LEGACY_UNVERIFIED'")
 
 
 def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
@@ -187,18 +191,20 @@ def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
     conn.executemany("""
       INSERT INTO stock_month_revenue(
         stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,
-        months_high,create_time,first_observed_date
-      ) VALUES(?,?,?,?,?,?,?,?,?,?)
+        months_high,create_time,first_observed_date,source
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(stock_id,revenue_year,revenue_month) DO UPDATE SET
         provider_date=excluded.provider_date,revenue=excluded.revenue,
         yoy_pct=excluded.yoy_pct,mom_pct=excluded.mom_pct,
         months_high=excluded.months_high,create_time=excluded.create_time,
         first_observed_date=COALESCE(stock_month_revenue.first_observed_date,
-                                     excluded.first_observed_date)
+                                     excluded.first_observed_date),
+        source=excluded.source
     """, [
         (r["stock_id"], r["revenue_year"], r["revenue_month"], r["provider_date"],
          r["revenue"], r["yoy_pct"], r["mom_pct"], r["months_high"],
-         r["create_time"] or None, r.get("first_observed_date"))
+         r["create_time"] or None, r.get("first_observed_date"),
+         r.get("source", "FinMind"))
         for r in rows
     ])
 

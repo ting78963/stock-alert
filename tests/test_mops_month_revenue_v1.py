@@ -1,16 +1,24 @@
 from __future__ import annotations
 
+import json
 import unittest
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 from research.mops_month_revenue_v1 import (
     MopsRevenueError, archive_csv_url, compare_observations,
-    enough_disk_for_merge, merge_market_month, normalize_period, parse_mops_csv,
+    enough_disk_for_merge, merge_market_month, normalize_period,
+    parse_mops_csv, parse_open_data_snapshot, summarize_f10_market_coverage,
+    update_from_open_data,
 )
+from research.month_revenue_artifact_v1 import RevenueArtifactError, _extract
+from research.month_revenue_daily_v1 import merge_snapshot_db
 from research.month_revenue_pilot_v1 import _create_schema
+from research.mops_month_revenue_actions_v1 import produce
+from research.f10_roster_publish_v1 import _symbols_sha256
 
 
 def fixture(period="115/11", *, amount="1,234", code="2330", date="1151117"):
@@ -132,6 +140,164 @@ class MopsMonthRevenueTests(unittest.TestCase):
             finally:
                 conn.close()
             self.assertEqual(updated, (1300000.0, "2026-12-06"))
+
+    def test_current_open_data_captures_actual_month_and_prior_month_correction(self):
+        parsed = parse_open_data_snapshot(fixture().encode("cp950"), symbols=["2330", "2317"],
+                                          market="sii", retrieved_on="2026-12-06")
+        self.assertEqual(parsed["period"], "2026-11")
+        self.assertEqual(parsed["prior_period"], "2026-10")
+        self.assertEqual(parsed["rows"][0]["source"], "MOPS_T21_SII_OPEN_DATA")
+        self.assertEqual(parsed["prior_rows"][0]["revenue"], 1_000_000)
+        self.assertIsNone(parsed["prior_rows"][0]["first_observed_date"])
+
+    def test_f10_market_baseline_deduplicates_stock_ids(self):
+        result = summarize_f10_market_coverage(
+            ["1101", "2330", "2330"], ["2317", "2330"],
+            ["1101", "2317", "2330", "9999"])
+        self.assertEqual(result["market_unique"], 3)
+        self.assertEqual(result["cross_market_overlap"], ["2330"])
+        self.assertEqual(result["f10_covered"], 3)
+        self.assertEqual(result["f10_missing"], ["9999"])
+        self.assertEqual(result["f10_coverage_pct"], 75.0)
+
+    def test_daily_open_data_failure_isolated_by_market(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "candidate.sqlite3"
+            conn = sqlite3.connect(db_path)
+            try:
+                _create_schema(conn)
+                conn.commit()
+            finally:
+                conn.close()
+            def fetcher(url):
+                if url.endswith("_O.csv"):
+                    raise MopsRevenueError("open_data_transport_error")
+                return fixture().encode("cp950")
+            with patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                result = update_from_open_data(db_path, ["2330", "2317"],
+                                               retrieved_on="2026-12-06", fetcher=fetcher)
+            self.assertEqual(result["status"], "PARTIAL")
+            self.assertEqual(result["markets"]["sii"]["status"], "PASS")
+            self.assertEqual(result["markets"]["otc"]["status"], "FAIL")
+            conn = sqlite3.connect(db_path)
+            try:
+                rows = conn.execute("SELECT revenue_year,revenue_month,first_observed_date,source "
+                                    "FROM stock_month_revenue WHERE stock_id='2330' "
+                                    "ORDER BY revenue_year,revenue_month").fetchall()
+            finally:
+                conn.close()
+            self.assertEqual(rows, [(2026, 10, None, "MOPS_T21_SII_OPEN_DATA"),
+                                    (2026, 11, "2026-12-06", "MOPS_T21_SII_OPEN_DATA")])
+
+    def test_open_data_observation_records_new_filings_and_corrections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "candidate.sqlite3"
+            with sqlite3.connect(db_path) as conn:
+                _create_schema(conn)
+                conn.commit()
+            payloads = [fixture(amount="1,234").encode("cp950"),
+                        fixture(amount="1,235").encode("cp950")]
+            symbols = ["2317", "2330"]
+            for day, body in (("2026-12-06", payloads[0]),
+                              ("2026-12-06", payloads[0]),
+                              ("2026-12-07", payloads[1])):
+                with patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                    disk.return_value.free = 500 * 1024 * 1024
+                    result = update_from_open_data(
+                        db_path, symbols, retrieved_on=day,
+                        fetcher=lambda url, body=body: (fixture(code="2317").encode("cp950")
+                                                        if url.endswith("_O.csv") else body))
+                self.assertEqual(result["status"], "PASS")
+            with closing(sqlite3.connect(db_path)) as conn:
+                rows = conn.execute("SELECT retrieved_on,new_filing_count,correction_count "
+                                    "FROM mops_daily_observation WHERE market='sii' "
+                                    "ORDER BY retrieved_on").fetchall()
+                final_revenue = conn.execute("SELECT revenue FROM stock_month_revenue "
+                                             "WHERE stock_id='2330' AND revenue_year=2026 "
+                                             "AND revenue_month=11").fetchone()[0]
+            self.assertEqual(rows, [("2026-12-06", 1, 0), ("2026-12-07", 0, 1)])
+            self.assertEqual(final_revenue, 1_235_000)
+
+    def test_actions_producer_creates_existing_format_private_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "stage.sqlite3"
+            conn = sqlite3.connect(db_path)
+            try:
+                _create_schema(conn)
+                conn.commit()
+            finally:
+                conn.close()
+            symbols = ["2317", "2330"]
+            roster_path = root / "f10_roster.json"
+            roster_path.write_text(json.dumps({
+                "data_date": "2026-12-04", "symbols": symbols,
+                "symbols_sha256": _symbols_sha256(symbols),
+            }), encoding="utf-8")
+            artifact_path = root / "snapshot.zip"
+            with patch("research.mops_month_revenue_actions_v1.restore_latest_staging_db",
+                       side_effect=RevenueArtifactError("no_prior_artifact_found")), \
+                 patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                result = produce(db_path, roster_path, artifact_path, "2026-12-06",
+                                 repo="owner/private", prior_artifact="prior", token="test",
+                                 fetcher=lambda _url: fixture().encode("cp950"))
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["manifest"]["source"], "MOPS_T21_OPEN_DATA")
+            self.assertEqual(result["manifest"]["target_period"], "2026-11")
+            self.assertTrue(artifact_path.is_file())
+
+    def test_actions_producer_bootstraps_official_current_feed_only_when_no_prior_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            symbols = ["2317", "2330"]
+            roster = root / "roster.json"
+            roster.write_text(json.dumps({
+                "data_date": "2026-12-04", "symbols": symbols,
+                "symbols_sha256": _symbols_sha256(symbols),
+            }), encoding="utf-8")
+            responses = {
+                "_L.csv": fixture(code="2330").encode("cp950"),
+                "_O.csv": fixture(code="2317").encode("cp950"),
+            }
+
+            def no_snapshot(*_args, **_kwargs):
+                raise RevenueArtifactError("no_prior_artifact_found")
+
+            db_path = root / "stage.sqlite3"
+            archive_path = root / "snapshot.zip"
+            with patch("research.mops_month_revenue_actions_v1.restore_latest_staging_db",
+                       side_effect=no_snapshot), \
+                 patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                result = produce(db_path, roster, archive_path, "2026-12-06",
+                                 repo="owner/private", prior_artifact="revenue", token="test",
+                                 fetcher=lambda url: responses[url[-6:]])
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["manifest"]["source"], "MOPS_T21_OPEN_DATA")
+            self.assertEqual(result["manifest"]["target_period"], "2026-11")
+            self.assertEqual(result["manifest"]["updated_count"], 2)
+            extract_dir = root / "extract"
+            extract_dir.mkdir()
+            extracted, manifest = _extract(archive_path.read_bytes(), extract_dir)
+            self.assertEqual(manifest["source"], "MOPS_T21_OPEN_DATA")
+            with closing(sqlite3.connect(extracted)) as conn:
+                stored = conn.execute("SELECT COUNT(DISTINCT stock_id) FROM stock_month_revenue").fetchone()[0]
+            self.assertEqual(stored, 2)
+            target = root / "render-target.sqlite3"
+            with closing(sqlite3.connect(target)) as conn:
+                _create_schema(conn)
+                conn.commit()
+            with patch("research.month_revenue_daily_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                merged = merge_snapshot_db(target, extracted, manifest, symbols, "2026-12-06")
+            self.assertEqual(merged["observation_rows"], 2)
+            with closing(sqlite3.connect(target)) as conn:
+                observations = conn.execute(
+                    "SELECT market,status,new_filing_count FROM mops_daily_observation "
+                    "ORDER BY market").fetchall()
+            self.assertEqual(observations, [("otc", "PASS", 1), ("sii", "PASS", 1)])
 
 
 if __name__ == "__main__":

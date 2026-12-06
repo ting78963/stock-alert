@@ -111,31 +111,26 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
     if int(state.get("next_attempt_at", 0)) > int(clock()):
         return "retry_wait"
 
-    # Calendar failure is not treated as a trading day and triggers no provider work.
+    # Calendar status gates only concentration (a trading-day series). Revenue
+    # filings can be published on weekends and holidays, so its observer runs
+    # every day even if the market calendar is unavailable.
     try:
         trading = bool(is_trading_day(local.date()))
     except Exception:
-        attempts = int(state.get("calendar_attempts", 0)) + 1
-        state["calendar_attempts"] = attempts
-        if attempts >= MAX_ATTEMPTS:
-            state.update(calendar_status="unknown", report_status="skipped",
-                         next_attempt_at=0)
-            _save_atomic(path, state)
-            return "calendar_unknown_isolated"
-        state.update(calendar_status="pending", next_attempt_at=int(clock()) + RETRY_SECONDS)
-        _save_atomic(path, state)
-        return "calendar_retry"
-    if not trading:
-        state["modules"] = {key: {"status": "closed", "attempts": 0}
-                            for key in ("chip", "revenue")}
-        state.update(report_status="skipped", calendar_status="closed", next_attempt_at=0)
-        _save_atomic(path, state)
-        return "closed"
-    state.update(calendar_status="open", calendar_attempts=0)
+        trading = None
+        state.update(calendar_status="unknown", calendar_attempts=
+                     int(state.get("calendar_attempts", 0)) + 1)
+        state["modules"]["chip"].update(status="failed", last_error="calendar_unknown")
+    else:
+        state.update(calendar_status="open" if trading else "closed", calendar_attempts=0)
+        if not trading:
+            state["modules"]["chip"].update(status="closed", summary=None)
 
     module_runners = {"chip": chip_update, "revenue": revenue_update}
     for name, runner in module_runners.items():
         module = state["modules"][name]
+        if name == "chip" and trading is not True:
+            continue
         if module["status"] in {"done", "failed"}:
             continue
         if int(module["attempts"]) >= MAX_ATTEMPTS:
@@ -161,8 +156,13 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
 
     state["report_status"] = "attempted"
     _save_atomic(path, state)  # ambiguous LINE result is never blindly resent
+    chip_state = state["modules"]["chip"]
+    chip_label = ("已更新" if chip_state["status"] == "done" else
+                  "休市略過" if chip_state["status"] == "closed" else
+                  "日曆未確認" if chip_state.get("last_error") == "calendar_unknown" else
+                  "更新失敗")
     card = build_flex(day,
-        "已更新" if state["modules"]["chip"]["status"] == "done" else "更新失敗",
+        chip_label,
         state["modules"]["chip"].get("summary"),
         "已更新" if state["modules"]["revenue"]["status"] == "done" else "更新失敗",
         state["modules"]["revenue"].get("summary"))
