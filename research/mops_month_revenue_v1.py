@@ -33,7 +33,11 @@ MARKET_PATH = {"sii": "sii", "otc": "otc"}
 
 
 class MopsRevenueError(ValueError):
-    pass
+    def __init__(self, code: str, *, source_diagnostics: Mapping | None = None):
+        # Diagnostics contain only the market key, a fixed status, and a
+        # sanitized internal reason code. Never attach exception text/URLs.
+        super().__init__(code)
+        self.source_diagnostics = source_diagnostics or None
 
 
 def normalize_period(value: object) -> str:
@@ -242,6 +246,16 @@ def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
     ids = sorted({str(x).strip() for x in symbols})
     if not ids or any(not sid.isdigit() for sid in ids):
         raise MopsRevenueError("invalid_f10_roster")
+    # Initialize/upgrade the official history schema before _existing_values()
+    # performs any reads. This also makes a new, zero-byte staging DB safe.
+    path = Path(db_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(str(path), timeout=10)) as conn:
+            _ensure_candidate_schema(conn)
+            conn.commit()
+    except (OSError, sqlite3.Error):
+        raise MopsRevenueError("history_schema_initialize_failed") from None
     fetcher = fetcher or _fetch_open_data_csv
     market_results = {}
     market_symbol_sets = {"sii": set(), "otc": set()}
@@ -367,6 +381,10 @@ def _existing_values(db_path: str | Path, rows: list[dict]) -> dict[tuple[str, s
     periods = {(int(r["revenue_year"]), int(r["revenue_month"])) for r in rows}
     values = {}
     with sqlite3.connect(str(db_path), timeout=5) as conn:
+        tables = {row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        if "stock_month_revenue" not in tables:
+            raise MopsRevenueError("history_schema_missing")
         for year, month in periods:
             marks = ",".join("?" for _ in ids)
             values.update({(f"{year:04d}-{month:02d}", sid): int(value) for sid, value in conn.execute(

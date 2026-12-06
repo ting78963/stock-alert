@@ -18,7 +18,8 @@ from research.month_revenue_artifact_v1 import RevenueArtifactError, _extract
 from research.month_revenue_daily_v1 import merge_snapshot_db
 from research.month_revenue_pilot_v1 import _create_schema
 from research.mops_month_revenue_actions_v1 import produce
-from research.f10_roster_publish_v1 import _symbols_sha256
+from research.f10_roster_publish_v1 import _symbols_sha256, build_roster_payload
+from research.mops_month_revenue_latest_actions_v1 import produce as produce_latest
 
 
 def fixture(period="115/11", *, amount="1,234", code="2330", date="1151117"):
@@ -189,6 +190,58 @@ class MopsMonthRevenueTests(unittest.TestCase):
                 conn.close()
             self.assertEqual(rows, [(2026, 10, None, "MOPS_T21_SII_OPEN_DATA"),
                                     (2026, 11, "2026-12-06", "MOPS_T21_SII_OPEN_DATA")])
+
+    def test_empty_database_initializes_schema_before_feed_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "empty.sqlite3"
+            db_path.touch()  # reproduce the zero-byte database from the Actions job
+            with patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                result = update_from_open_data(
+                    db_path, ["2330", "2317"], retrieved_on="2026-12-06",
+                    fetcher=lambda _url: fixture().encode("cp950"),
+                )
+            self.assertEqual(result["status"], "PASS")
+            with closing(sqlite3.connect(db_path)) as conn:
+                tables = {row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                stored = conn.execute(
+                    "SELECT COUNT(*) FROM stock_month_revenue WHERE stock_id='2330'"
+                ).fetchone()[0]
+            self.assertIn("stock_month_revenue", tables)
+            self.assertEqual(stored, 2)  # current and preceding month
+
+    def test_latest_actions_reports_sanitized_independent_feed_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            history = root / "empty.sqlite3"
+            history.touch()
+            f10 = root / "f10.sqlite3"
+            with closing(sqlite3.connect(f10)) as conn:
+                conn.execute("CREATE TABLE member(symbol TEXT PRIMARY KEY)")
+                conn.executemany("INSERT INTO member VALUES(?)", [("2317",), ("2330",)])
+                conn.commit()
+            roster = root / "roster.json"
+            roster.write_text(json.dumps(build_roster_payload(f10, "2026-12-06")),
+                              encoding="utf-8")
+            output = root / "latest.json"
+
+            def fetcher(url):
+                if url.endswith("_O.csv"):
+                    raise MopsRevenueError("open_data_transport_error")
+                return fixture().encode("cp950")
+
+            with patch("research.mops_month_revenue_v1.shutil.disk_usage") as disk:
+                disk.return_value.free = 500 * 1024 * 1024
+                with self.assertRaises(MopsRevenueError) as caught:
+                    produce_latest(history, roster, output, "2026-12-06", fetcher=fetcher)
+            self.assertEqual(caught.exception.args[0],
+                             "official_feed_incomplete_no_result_published")
+            self.assertEqual(caught.exception.source_diagnostics, {
+                "sii": {"status": "PASS"},
+                "otc": {"status": "FAIL", "reason": "open_data_transport_error"},
+            })
+            self.assertFalse(output.exists())
 
     def test_open_data_observation_records_new_filings_and_corrections(self):
         with tempfile.TemporaryDirectory() as tmp:

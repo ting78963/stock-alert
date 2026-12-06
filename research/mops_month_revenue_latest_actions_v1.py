@@ -11,11 +11,37 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 from research.f10_roster_publish_v1 import validate_roster_payload
 from research.latest_market_data_v1 import LatestDataError, build_revenue_latest, encode_revenue_latest
 from research.mops_month_revenue_v1 import MopsRevenueError, update_from_open_data
+
+
+_SAFE_SOURCE_REASON = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+
+
+def _safe_source_diagnostics(summary: dict) -> dict:
+    """Expose per-feed status without URLs, response bodies, or exception text."""
+    markets = summary.get("markets") if isinstance(summary, dict) else None
+    markets = markets if isinstance(markets, dict) else {}
+    result = {}
+    for market in ("sii", "otc"):
+        item = markets.get(market)
+        if not isinstance(item, dict):
+            result[market] = {"status": "UNKNOWN", "reason": "feed_status_unavailable"}
+            continue
+        status = item.get("status")
+        status = status if status in {"PASS", "FAIL"} else "UNKNOWN"
+        diagnostic = {"status": status}
+        if status != "PASS":
+            reason = item.get("reason")
+            diagnostic["reason"] = (reason if isinstance(reason, str) and
+                                    _SAFE_SOURCE_REASON.fullmatch(reason)
+                                    else "source_failure")
+        result[market] = diagnostic
+    return result
 
 
 def _roster(path: str | Path, as_of_date: str, max_age_days: int = 7) -> list[str]:
@@ -41,7 +67,10 @@ def produce(history_db: str | Path, roster_path: str | Path, output: str | Path,
         raise MopsRevenueError("private_history_database_missing")
     summary = update_from_open_data(db, symbols, retrieved_on=day, fetcher=fetcher)
     if summary.get("status") != "PASS":
-        raise MopsRevenueError("official_feed_incomplete_no_result_published")
+        raise MopsRevenueError(
+            "official_feed_incomplete_no_result_published",
+            source_diagnostics=_safe_source_diagnostics(summary),
+        )
     try:
         payload = build_revenue_latest(db, symbols, day, history_start="2013-01")
         raw = encode_revenue_latest(payload)
@@ -82,7 +111,11 @@ def main(argv=None) -> int:
         return 0
     except Exception as exc:
         reason = exc.args[0] if isinstance(exc, MopsRevenueError) and exc.args else type(exc).__name__
-        print(json.dumps({"status": "STOPPED", "reason": reason}, sort_keys=True))
+        result = {"status": "STOPPED", "reason": reason}
+        diagnostics = getattr(exc, "source_diagnostics", None)
+        if isinstance(diagnostics, dict):
+            result["sources"] = diagnostics
+        print(json.dumps(result, sort_keys=True))
         return 2
 
 
