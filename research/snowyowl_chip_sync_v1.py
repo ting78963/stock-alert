@@ -8,6 +8,7 @@ not enabled by this research module.
 from __future__ import annotations
 
 from datetime import date, datetime
+import hashlib
 import json
 import math
 import sqlite3
@@ -96,6 +97,34 @@ def validate_payload(payload: Mapping[str, object], expected_trade_date: str,
         raise ChipSyncError("symbol_coverage_incomplete")
 
     return day, [(sid, day, *values[sid]) for sid in symbols]
+
+
+def validate_latest_package(payload: Mapping[str, object], expected_trade_date: str,
+                            expected_symbols: Sequence[str]) -> tuple[str, list[tuple]]:
+    """Validate an Actions-projected F10 package without re-projecting it."""
+    symbols = [str(value).strip() for value in expected_symbols]
+    if not symbols or len(set(symbols)) != len(symbols):
+        raise ChipSyncError("invalid_expected_symbol_universe")
+    if payload.get("data_class") != "PROVIDER_SNAPSHOT":
+        raise ChipSyncError("provider_data_class_required")
+    if payload.get("f10_symbol_count") != len(symbols):
+        raise ChipSyncError("f10_symbol_count_mismatch")
+    expected_hash = hashlib.sha256(("\n".join(sorted(symbols)) + "\n").encode("ascii")).hexdigest()
+    if payload.get("f10_symbols_sha256") != expected_hash:
+        raise ChipSyncError("f10_symbol_hash_mismatch")
+    rows = payload.get("rows")
+    if not isinstance(rows, list):
+        raise ChipSyncError("invalid_rows")
+    try:
+        canonical = json.dumps(rows, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError):
+        raise ChipSyncError("provider_rows_hash_invalid") from None
+    if payload.get("rows_sha256") != hashlib.sha256(canonical).hexdigest():
+        raise ChipSyncError("provider_rows_hash_mismatch")
+    if payload.get("source_symbol_count") != len(rows) or len(rows) != len(symbols):
+        raise ChipSyncError("provider_source_count_mismatch")
+    return validate_payload(payload, expected_trade_date, symbols)
 
 
 def payload_from_matrices(trade_date: str, symbols: Sequence[str],
@@ -187,6 +216,20 @@ def project_provider_payload(payload: Mapping[str, object], expected_trade_date:
     rows = payload.get("rows")
     if not isinstance(rows, list) or not rows:
         raise ChipSyncError("provider_rows_missing")
+    if "f10_symbol_count" in payload:
+        if payload.get("f10_symbol_count") != len(symbols):
+            raise ChipSyncError("f10_symbol_count_mismatch")
+        expected_hash = hashlib.sha256(("\n".join(sorted(symbols)) + "\n").encode("ascii")).hexdigest()
+        if payload.get("f10_symbols_sha256") != expected_hash:
+            raise ChipSyncError("f10_symbol_hash_mismatch")
+    if "rows_sha256" in payload:
+        try:
+            canonical_rows = json.dumps(rows, ensure_ascii=False, sort_keys=True,
+                                        separators=(",", ":"), allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError):
+            raise ChipSyncError("provider_rows_hash_invalid") from None
+        if payload.get("rows_sha256") != hashlib.sha256(canonical_rows).hexdigest():
+            raise ChipSyncError("provider_rows_hash_mismatch")
     source = {}
     for row in rows:
         if not isinstance(row, Mapping):

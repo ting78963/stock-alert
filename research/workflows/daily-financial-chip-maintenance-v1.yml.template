@@ -1,7 +1,8 @@
-# Inactive template: this file is under research/, not .github/workflows.
-# Install in the existing private snowyowl-chip-probe-test repository only
-# after the user explicitly approves enabling the recurring Action.
-name: Daily chip and revenue provider snapshots
+# Inactive template: install only in the existing private
+# snowyowl-chip-probe-test repository after separate approval.
+# Private data branches are durable Git storage. Artifacts contain latest-only
+# result JSON for Render and may expire without losing the source history.
+name: Daily chip and revenue snapshots
 
 on:
   workflow_dispatch:
@@ -10,10 +11,10 @@ on:
 
 permissions:
   actions: write
-  contents: read
+  contents: write
 
 concurrency:
-  group: daily-financial-chip-maintenance
+  group: latest-market-data-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -24,30 +25,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: private-control
+      - uses: actions/checkout@v4
+        with:
           repository: ting78963/stock-alert
           ref: research/month-revenue-v1
           path: stock-alert
+      # Create this private data branch once before enabling the workflow.
+      - uses: actions/checkout@v4
+        with:
+          repository: ting78963/snowyowl-chip-probe-test
+          ref: market-data/revenue
+          path: revenue-history
+          token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Fetch official TWSE and TPEx current feeds
+      - name: Update private history and build latest-only result
         env:
           PYTHONPATH: ${{ github.workspace }}/stock-alert
-          GITHUB_TOKEN: ${{ github.token }}
         run: >-
-          python -m research.mops_month_revenue_actions_v1
-          --symbols-file data/f10_roster.json
-          --db "$RUNNER_TEMP/month_revenue.sqlite3"
-          --artifact-output "$RUNNER_TEMP/month-revenue-daily-v1.zip"
+          python -m research.mops_month_revenue_latest_actions_v1
+          --symbols-file private-control/data/f10_roster.json
+          --history-db revenue-history/month_revenue_history.sqlite3
+          --result-output "$RUNNER_TEMP/month_revenue_latest.json"
           --as-of-date "$(TZ=Asia/Taipei date +%F)"
-          --repo ting78963/snowyowl-chip-probe-test
-          --prior-artifact month-revenue-daily-v1
-          --branch main
+      - name: Persist revenue history in private Git branch
+        working-directory: revenue-history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- month_revenue_history.sqlite3
+          if ! git diff --cached --quiet; then
+            git commit -m "Update private monthly revenue history"
+            git push origin HEAD:market-data/revenue
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: month-revenue-daily-v1
-          path: ${{ runner.temp }}/month-revenue-daily-v1.zip
-          retention-days: 7
+          name: month-revenue-latest-v1
+          path: ${{ runner.temp }}/month_revenue_latest.json
+          retention-days: 1
           if-no-files-found: error
 
   chip:
@@ -57,25 +74,65 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: private-control
+      - uses: actions/checkout@v4
+        with:
           repository: ting78963/stock-alert
           ref: research/month-revenue-v1
           path: stock-alert
+      # This is independent of the revenue history branch/job.
+      - uses: actions/checkout@v4
+        with:
+          repository: ting78963/snowyowl-chip-probe-test
+          ref: market-data/chip
+          path: chip-history
+          token: ${{ github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install provider package in Actions only
+      - id: session
+        name: Skip SnowyOwl on Taiwan market holidays
+        working-directory: stock-alert
+        run: |
+          open=$(python -m research.market_data_session_gate_v1)
+          echo "is_open=$open" >> "$GITHUB_OUTPUT"
+      - name: Install SnowyOwl in Actions only
+        if: steps.session.outputs.is_open == 'true'
         run: python -m pip install --disable-pip-version-check 'SnowyOwlStrategy==1.0.4'
-      - name: Fetch one latest chip snapshot
+      - name: Fetch latest provider result
+        if: steps.session.outputs.is_open == 'true'
+        working-directory: stock-alert
         env:
-          PYTHONPATH: ${{ github.workspace }}/stock-alert
           SNOWYOWL_ACCOUNT: ${{ secrets.SNOWYOWL_ACCOUNT }}
           SNOWYOWL_PASSWORD: ${{ secrets.SNOWYOWL_PASSWORD }}
         run: >-
           python -m research.snowyowl_chip_daily_producer_v1
-          --output "$RUNNER_TEMP/snowyowl-chip-daily-v1.json"
+          --output "$RUNNER_TEMP/chip_provider_result.json"
+      - name: Persist private concentration history and project F10 latest result
+        if: steps.session.outputs.is_open == 'true'
+        working-directory: stock-alert
+        run: >-
+          python -m research.snowyowl_chip_history_v1
+          --history-db ../chip-history/chip_concentration_history.sqlite3
+          --provider-file "$RUNNER_TEMP/chip_provider_result.json"
+          --symbols-file ../private-control/data/f10_roster.json
+          --output "$RUNNER_TEMP/chip_concentration_latest.json"
+          --trade-date "$(TZ=Asia/Taipei date +%F)"
+      - name: Persist concentration history in private Git branch
+        if: steps.session.outputs.is_open == 'true'
+        working-directory: chip-history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- chip_concentration_history.sqlite3
+          if ! git diff --cached --quiet; then
+            git commit -m "Update private concentration history"
+            git push origin HEAD:market-data/chip
+          fi
       - uses: actions/upload-artifact@v4
+        if: steps.session.outputs.is_open == 'true'
         with:
-          name: snowyowl-chip-daily-v1
-          path: ${{ runner.temp }}/snowyowl-chip-daily-v1.json
-          retention-days: 7
-          if-no-files-found: ignore
+          name: chip-concentration-latest-v1
+          path: ${{ runner.temp }}/chip_concentration_latest.json
+          retention-days: 1
+          if-no-files-found: error

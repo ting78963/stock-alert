@@ -187,10 +187,8 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
     if worker_globals is None:
         return "unconfigured"
     try:
-        from research.month_revenue_artifact_v1 import pull_latest_and_merge
-        from research.month_revenue_daily_v1 import sync_summary
-        from research.snowyowl_chip_artifact_transport_v1 import pull_provider_artifact_and_sync
-        from research.snowyowl_chip_sync_v1 import load_f10_symbols
+        from research.latest_market_data_v1 import pull_latest_revenue_artifact_and_sync
+        from research.snowyowl_chip_artifact_transport_v1 import pull_latest_chip_artifact_and_sync
         from research.snowyowl_chip_daily_v1 import send_flex
 
         env = os.environ
@@ -199,26 +197,23 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             return "isolated_configuration_failure"
         repo = env.get("SNOWYOWL_ARTIFACT_REPO", "ting78963/snowyowl-chip-probe-test")
         branch = env.get("SNOWYOWL_ARTIFACT_BRANCH", "main")
-        chip_name = env.get("SNOWYOWL_ARTIFACT_NAME", "snowyowl-chip-daily-v1")
-        revenue_name = env.get("MONTH_REVENUE_ARTIFACT_NAME", "month-revenue-daily-v1")
+        chip_name = env.get("SNOWYOWL_ARTIFACT_NAME", "chip-concentration-latest-v1")
+        revenue_name = env.get("MONTH_REVENUE_ARTIFACT_NAME", "month-revenue-latest-v1")
         db_path = "/var/data/stock-alert/shared_history_stage_v1.sqlite3"
         f10_path = "/var/data/stock-alert/f10_baseline_v1.sqlite3"
         date_value = (now or datetime.now(TPE)).astimezone(TPE).date().isoformat()
 
         def chip_update():
-            return pull_provider_artifact_and_sync(
+            return pull_latest_chip_artifact_and_sync(
                 db_path, f10_path, repo, chip_name, token, date_value,
                 branch=branch, timeout=20)
 
         def revenue_update():
-            merged = pull_latest_and_merge(
+            # Render receives one calculated row per current F10 symbol only.
+            # It does not restore, retain, or calculate from the private history DB.
+            return pull_latest_revenue_artifact_and_sync(
                 db_path, f10_path, repo, revenue_name, token, date_value,
                 branch=branch, timeout=30)
-            symbols = load_f10_symbols(f10_path)
-            summary = sync_summary(db_path, symbols, merged["target_period"])
-            status = "COMPLETE" if summary["pending"] == 0 and merged.get("failed_count", 0) == 0 else "PARTIAL"
-            return {**merged, **summary, "failed_count": merged.get("failed_count", 0),
-                    "status": status}
 
         return daily_tick(
             now or datetime.now(TPE),

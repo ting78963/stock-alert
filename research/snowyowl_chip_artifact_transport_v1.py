@@ -221,6 +221,27 @@ def pull_provider_artifact_and_sync(db_path: str | Path, f10_db_path: str | Path
             "f10_coverage": coverage}
 
 
+def pull_latest_chip_artifact_and_sync(db_path: str | Path, f10_db_path: str | Path,
+                                       repo: str, artifact_name: str, token: str,
+                                       expected_trade_date: str,
+                                       branch: str | None = None,
+                                       timeout: float = 20, opener=None) -> dict:
+    """Download an Actions-projected F10 result; Render only validates and stores it."""
+    from research.snowyowl_chip_sync_v1 import validate_latest_package
+
+    symbols = load_f10_symbols(f10_db_path)
+    artifact_id = latest_artifact_id(repo, artifact_name, token, branch, timeout, opener)
+    payload, archive_bytes, json_bytes = download_artifact_json(
+        repo, artifact_id, token, timeout, opener
+    )
+    if payload.get("data_class") != "PROVIDER_SNAPSHOT":
+        raise ArtifactTransportError("artifact_data_class_mismatch")
+    validate_latest_package(payload, expected_trade_date, symbols)
+    result = sync_latest(db_path, payload, expected_trade_date, symbols)
+    return {**result, "artifact_id": artifact_id,
+            "archive_bytes": archive_bytes, "json_bytes": json_bytes}
+
+
 def synthetic_payload(trade_date: str, count: int = 1447) -> dict:
     """Deterministic, explicitly synthetic transport fixture (never real market data)."""
     date.fromisoformat(trade_date)
@@ -255,7 +276,44 @@ def peak_rss_bytes() -> int | None:
         # Linux reports KiB; macOS reports bytes. GHA/Render Linux path is KiB.
         return int(value * 1024 if sys.platform.startswith("linux") else value)
     except (ImportError, OSError, AttributeError):
-        return None
+        if sys.platform != "win32":
+            return None
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+
+            counters = _Counters()
+            counters.cb = ctypes.sizeof(counters)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(_Counters), wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+            process = kernel32.OpenProcess(0x0400, False, os.getpid())
+            if not process:
+                return None
+            try:
+                ok = psapi.GetProcessMemoryInfo(
+                    process, ctypes.byref(counters), counters.cb)
+                return int(counters.PeakWorkingSetSize) if ok else None
+            finally:
+                kernel32.CloseHandle(process)
+        except (AttributeError, OSError, TypeError):
+            return None
 
 
 def main(argv=None) -> int:

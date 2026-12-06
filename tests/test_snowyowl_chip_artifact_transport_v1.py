@@ -9,8 +9,9 @@ from urllib.error import HTTPError
 
 from research.snowyowl_chip_artifact_transport_v1 import (
     ARTIFACT_MEMBER, ArtifactTransportError, ChipSyncError, create_empty_test_db,
-    download_artifact_json, pull_and_sync, synthetic_payload,
+    download_artifact_json, pull_and_sync, pull_latest_chip_artifact_and_sync, synthetic_payload,
 )
+from research.snowyowl_chip_history_v1 import persist_and_project
 
 
 def archive_bytes(payload, member=ARTIFACT_MEMBER):
@@ -57,9 +58,10 @@ class SnowyOwlArtifactTransportTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def metadata(self, artifact_id=42, expired=False, branch="research/snowyowl-chip-sync-v1"):
+    def metadata(self, artifact_id=42, expired=False, branch="research/snowyowl-chip-sync-v1",
+                 name="synthetic-chip"):
         return json.dumps({"artifacts": [{"id": artifact_id,
-            "name": "synthetic-chip", "expired": expired,
+            "name": name, "expired": expired,
             "size_in_bytes": 1000, "created_at": "2026-12-05T12:00:00Z",
             "workflow_run": {"head_branch": branch}}]}).encode()
 
@@ -129,6 +131,40 @@ class SnowyOwlArtifactTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ArtifactTransportError, "artifact_member_set_invalid"):
             download_artifact_json("ting78963/stock-alert", 1, "x", opener=FakeOpener([
                 archive_bytes(synthetic_payload("2026-12-04", 1), "../evil.json")]))
+
+    def test_render_downloads_actions_projected_f10_chip_package_without_projection(self):
+        day = "2026-12-04"
+        symbols = ["1101", "2330"]
+        f10 = Path(self.temp.name) / "f10.sqlite3"
+        with sqlite3.connect(f10) as conn:
+            conn.execute("CREATE TABLE member(symbol TEXT PRIMARY KEY)")
+            conn.executemany("INSERT INTO member VALUES(?)", [(sid,) for sid in symbols])
+        provider = {"schema": "snowyowl_chip_snapshot_v1", "data_class": "PROVIDER_SNAPSHOT",
+                    "trade_date": day, "source_symbol_count": 2,
+                    "rows": [{"stock_id": sid, "trade_date": day,
+                              "concentration_1d": 1.0, "concentration_3d": None,
+                              "concentration_5d": -2.0} for sid in symbols]}
+        package = persist_and_project(Path(self.temp.name) / "private-history.sqlite3",
+                                      provider, day, symbols)["payload"]
+        archive = archive_bytes(package)
+        opener = FakeOpener([self.metadata(name="chip-latest"), archive])
+        result = pull_latest_chip_artifact_and_sync(
+            self.db, f10, "ting78963/snowyowl-chip-probe-test", "chip-latest",
+            "dummy-test-token", day, branch="research/snowyowl-chip-sync-v1", opener=opener)
+        self.assertEqual(result["rows_stored"], 2)
+        self.assertEqual(result["json_bytes"], len(json.dumps(
+            package, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM chip_concentration_latest")[0][0], 2)
+        self.assertEqual(self.rows("SELECT concentration_3d FROM chip_concentration_latest "
+                                   "WHERE stock_id='2330'")[0][0], None)
+
+        corrupt = dict(package, rows_sha256="0" * 64)
+        opener = FakeOpener([self.metadata(name="chip-latest"), archive_bytes(corrupt)])
+        with self.assertRaisesRegex(ChipSyncError, "provider_rows_hash_mismatch"):
+            pull_latest_chip_artifact_and_sync(
+                self.db, f10, "ting78963/snowyowl-chip-probe-test", "chip-latest",
+                "dummy-test-token", day, branch="research/snowyowl-chip-sync-v1", opener=opener)
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM chip_concentration_latest")[0][0], 2)
 
 
 if __name__ == "__main__":
