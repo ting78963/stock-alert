@@ -1,0 +1,9 @@
+{
+  "research/month_revenue_pilot_v1.py": "8f0e37b23bbb79c5885779daa497cfad2c8e41a1ce043b58b5a21faba99e87a9",
+  "research/month_revenue_backfill_v1.py": "6f8eaf0d13ac5de126c855f77cd4901e45d0d4defc497579e87b7450522ffbaf",
+  "tests/test_month_revenue_pilot_v1.py": "f4deb538cb07280160fdc96f10049a6b06b26932c55b3349fece3f138dee71d0",
+  "tests/test_month_revenue_backfill_v1.py": "bf0df8455e18dcd469fd708d78af59915775cd96c014eb462c30f443f3577748",
+  "research/month_revenue_pilot_v1/REPORT.md": "ba00570626c5e7fc6123da024311573987aec2ca7fbd512d3f7749836ab81dd1",
+  "research/month_revenue_pilot_v1/acceptance.json": "0993102721ddd4307b88bcb71759828789f08923361e59f051d0b1d50cf16bf4",
+  "input_f10_roster_sha256": "5369cab560dbe52bddfdedc5d8f69d3eff8a9426007dda9dd844e5e3aed73fbc"
+}

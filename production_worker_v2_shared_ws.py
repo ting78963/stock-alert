@@ -362,6 +362,13 @@ def wait_session():
 
 def _optional_chip_maintenance_tick(now):
     """Run optional chip sync from an existing maintenance loop only."""
+    if os.environ.get("SNOWYOWL_MARKET_DATA_SYNC_ENABLED", "0").strip() == "1":
+        try:
+            from research.monthly_maintenance_report_v1 import enabled_worker_tick
+            enabled_worker_tick(now, worker_globals=globals())
+        except BaseException as exc:
+            print(f"[MARKET DATA MAINT] isolated hook failure type={type(exc).__name__}", flush=True)
+        return
     if (os.environ.get("SNOWYOWL_CHIP_SYNC_ENABLED", "0").strip() != "1"
             or (now.hour, now.minute) < (21, 0)):
         return

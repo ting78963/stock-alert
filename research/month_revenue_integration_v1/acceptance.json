@@ -1,0 +1,67 @@
+{
+  "branch": "research/month-revenue-v1",
+  "base_head": "7de2c748628d165924ed90ed91272321d3987be1",
+  "status": "ISOLATED_SYNTHETIC_INTEGRATION_PASS_PRODUCTION_NOT_ENABLED",
+  "tests": {
+    "total": 69,
+    "passed": 69,
+    "failed": 0,
+    "errors": 0,
+    "elapsed_seconds": 2.411,
+    "breakdown": {
+      "month_revenue_pilot": 8,
+      "month_revenue_backfill": 8,
+      "month_revenue_integration": 18,
+      "snowyowl_chip_sync": 10,
+      "snowyowl_chip_daily": 19,
+      "snowyowl_chip_artifact_transport": 6
+    },
+    "ast_syntax": "PASS",
+    "git_diff_check": "PASS"
+  },
+  "synthetic_1447_scope": {
+    "symbols": 1447,
+    "revenue_rows": 18811,
+    "sqlite_bytes": 1368064,
+    "artifact_zip_bytes": 339831,
+    "elapsed_seconds": 0.325,
+    "peak_rss_bytes": 37814272,
+    "data_class": "SYNTHETIC_ONLY"
+  },
+  "external_activity": {
+    "finmind_http_requests": 0,
+    "snowyowl_http_requests": 0,
+    "github_real_artifact_requests": 0,
+    "render_access": false,
+    "production_sqlite_writes": 0,
+    "line_messages_sent": 0,
+    "real_backfill_started": false
+  },
+  "implementation": {
+    "incremental_pending_roster_rotation": true,
+    "request_cap_per_run": 250,
+    "request_cap_per_hour": 250,
+    "bounded_attempts_per_symbol": 3,
+    "low_frequency_correction_interval_days": 90,
+    "render_sqlite_merge_atomic": true,
+    "f10_roster_sha256_fail_closed": true,
+    "combined_single_flex": true,
+    "module_fault_isolation": true,
+    "worker_feature_flag_default": "0",
+    "actions_workflow_schedule_active": false
+  },
+  "blockers": [
+    "Current F10 roster exists only in Render SQLite; no current, authenticated roster feed to GitHub Actions has been implemented.",
+    "The initial full-history monthly-revenue snapshot for all current F10 members has not been created.",
+    "FinMind's exact permission for long-term private Artifact-to-Render SQLite storage remains unconfirmed.",
+    "The manual workflow templates have not been installed in the private snowyowl-chip-probe-test repository or run against GitHub Actions/Render."
+  ],
+  "safety": {
+    "main_modified": false,
+    "pushed": false,
+    "render_deployed": false,
+    "worker_restarted": false,
+    "formal_schedule_enabled": false,
+    "production_worker_feature_flag_changed": false
+  }
+}

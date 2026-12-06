@@ -1,0 +1,22 @@
+{
+  "generated_for": "research/month-revenue-v1",
+  "files": {
+    "production_worker_v2_shared_ws.py": "5ec7a1f109bdfc67ae95042044109751b0cbf696bb9a5c333caf9d3732cabae9",
+    "research/month_revenue_pilot_v1.py": "8f0e37b23bbb79c5885779daa497cfad2c8e41a1ce043b58b5a21faba99e87a9",
+    "research/month_revenue_backfill_v1.py": "6f8eaf0d13ac5de126c855f77cd4901e45d0d4defc497579e87b7450522ffbaf",
+    "research/month_revenue_daily_v1.py": "2ede5bda75bf22d5931f2ab76a50397218be9fabd3072afb65659481ecf48632",
+    "research/month_revenue_artifact_v1.py": "96fc32773c4164b72469686fb6747ca4e7a016883eeba58607ea60db3c5b9c4b",
+    "research/month_revenue_actions_v1.py": "27d8fcb591375898e69fb5182b8bd629596dcf9399c8256e2546e6b431a9b5a5",
+    "research/monthly_maintenance_report_v1.py": "39cc775e9581242f65103c5863ffac54758be681b49f03d2c3d5fe49e939b87d",
+    "tests/test_month_revenue_pilot_v1.py": "f4deb538cb07280160fdc96f10049a6b06b26932c55b3349fece3f138dee71d0",
+    "tests/test_month_revenue_backfill_v1.py": "bf0df8455e18dcd469fd708d78af59915775cd96c014eb462c30f443f3577748",
+    "tests/test_month_revenue_integration_v1.py": "db1bc58220e13f53b9b682460c8eda6e775abeb066497e1ee1ff520a27b8a6fb",
+    "research/month_revenue_pilot_v1/REPORT.md": "ba00570626c5e7fc6123da024311573987aec2ca7fbd512d3f7749836ab81dd1",
+    "research/month_revenue_pilot_v1/acceptance.json": "0993102721ddd4307b88bcb71759828789f08923361e59f051d0b1d50cf16bf4",
+    "research/month_revenue_pilot_v1/source_sha256.json": "704fb6ff1bf1c7469d92f1a92e55db5ddc96dcaf070e4745ec83f037ce3e23e5",
+    "research/month_revenue_integration_v1/REPORT.md": "1f8e0ddf2c69f00b64c2b5f42544dada749989cb072bcf37a3a5c9d49018e5f8",
+    "research/month_revenue_integration_v1/acceptance.json": "b5fe211d286ef4b9e9df3cc1128e0f26e06e3bb8e7b5e43a21c1986fc52f3615",
+    "research/workflows/month-revenue-private-artifact-test-v1.yml.template": "8e4238e984b6370388ccc1ce4d2bb68ea8bc1ff333be6ffe7152bf5a1e1dd0bd",
+    "research/workflows/month-revenue-provider-private-workflow-v1.yml.template": "0d2b5ab50547685568273e693a70e3c0ab562c87e14e4a3d0b907d0093bc1f30"
+  }
+}

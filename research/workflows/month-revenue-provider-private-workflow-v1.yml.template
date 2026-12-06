@@ -1,0 +1,65 @@
+name: Monthly revenue incremental producer (private, manual template)
+
+# Inactive template. It is not under .github/workflows and has no schedule.
+# Before running: place the *current* Render F10 roster in this private repo as
+# f10_symbols.json and seed the first full-history Artifact. Render rejects a
+# roster hash mismatch, so a stale roster cannot be synchronized.
+on:
+  workflow_dispatch:
+    inputs:
+      target_period:
+        description: Revenue period YYYY-MM, or auto for previous calendar month
+        required: false
+        default: auto
+        type: string
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  produce:
+    if: github.repository == 'ting78963/snowyowl-chip-probe-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ting78963/stock-alert
+          ref: research/month-revenue-v1
+          path: stock-alert
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Incremental FinMind fetch and resume from prior private snapshot
+        env:
+          PYTHONPATH: ${{ github.workspace }}/stock-alert
+          FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: >-
+          python -m research.month_revenue_actions_v1
+          --symbols-file f10_symbols.json
+          --db "$RUNNER_TEMP/month_revenue.sqlite3"
+          --artifact-output "$RUNNER_TEMP/month_revenue_snapshot.zip"
+          --as-of-date "$(TZ=Asia/Taipei date +%F)"
+          --target-period "${{ inputs.target_period }}"
+          --mode provider --update-mode pending --max-requests 250
+      - name: Prepare Artifact members
+        run: |
+          python - <<'PY'
+          import os, zipfile
+          root = os.environ["RUNNER_TEMP"]
+          out = os.path.join(root, "artifact_members")
+          os.makedirs(out, exist_ok=True)
+          with zipfile.ZipFile(os.path.join(root, "month_revenue_snapshot.zip")) as z:
+              z.extractall(out)
+          PY
+      - name: Upload private monthly-revenue snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: month-revenue-daily-v1
+          path: ${{ runner.temp }}/artifact_members/*
+          retention-days: 7
+          if-no-files-found: error

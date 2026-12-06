@@ -1,0 +1,60 @@
+name: Monthly revenue synthetic private artifact test
+
+# Inactive template. Copy into the private snowyowl-chip-probe-test repository
+# only when the user explicitly wants to run this manual synthetic check.
+# This template intentionally has no schedule and never calls FinMind.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  synthetic-artifact-roundtrip-input:
+    if: github.repository == 'ting78963/snowyowl-chip-probe-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ting78963/stock-alert
+          ref: research/month-revenue-v1
+          path: stock-alert
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Create synthetic roster
+        run: |
+          python - <<'PY'
+          import json, os
+          root = os.environ["RUNNER_TEMP"]
+          with open(os.path.join(root, "symbols.json"), "w", encoding="utf-8") as f:
+              json.dump({"symbols": [f"{1000+i:04d}" for i in range(1447)]}, f)
+          PY
+      - name: Build synthetic revenue snapshot
+        env:
+          PYTHONPATH: ${{ github.workspace }}/stock-alert
+        run: >-
+          python -m research.month_revenue_actions_v1
+          --symbols-file "$RUNNER_TEMP/symbols.json"
+          --db "$RUNNER_TEMP/month_revenue.sqlite3"
+          --artifact-output "$RUNNER_TEMP/month_revenue_snapshot.zip"
+          --as-of-date 2026-12-04 --target-period 2026-11 --mode synthetic
+      - name: Prepare Artifact members
+        run: |
+          python - <<'PY'
+          import os, zipfile
+          root = os.environ["RUNNER_TEMP"]
+          out = os.path.join(root, "artifact_members")
+          os.makedirs(out, exist_ok=True)
+          with zipfile.ZipFile(os.path.join(root, "month_revenue_snapshot.zip")) as z:
+              z.extractall(out)
+          PY
+      - name: Upload private synthetic artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: month-revenue-synthetic-v1
+          path: ${{ runner.temp }}/artifact_members/*
+          retention-days: 1
+          if-no-files-found: error

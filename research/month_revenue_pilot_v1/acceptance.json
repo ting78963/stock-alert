@@ -1,0 +1,59 @@
+{
+  "scope": "10-stock real pilot retained; rate-limited resumable full-roster backfill implementation",
+  "status": "CODE_AND_TESTS_PASS_FULL_REAL_PULL_NOT_STARTED",
+  "tests": {
+    "offline_pass": 16,
+    "offline_fail": 0,
+    "offline_error": 0,
+    "py_compile": "PASS",
+    "real_api_requests_this_phase": 0,
+    "synthetic_roster_size": 1447,
+    "synthetic_full_roster_backfill": "PASS"
+  },
+  "f10_roster": {
+    "count": 1447,
+    "unique_count": 1447,
+    "pilot_symbols": 10,
+    "pilot_symbols_in_f10": 10
+  },
+  "real_data": {
+    "period_rows_received": 2981,
+    "period_rows_written_and_read_back": 2981,
+    "symbols_written_and_read_back": 10,
+    "earliest_period": "2002-01",
+    "latest_period_by_symbol": {
+      "2026-11": ["2317"],
+      "2026-10": ["1101", "1301", "1303", "1304", "1305", "2308", "2330", "2412", "2454"]
+    },
+    "duplicate_periods": 0,
+    "missing_periods": 0,
+    "invalid_revenue_values": 0,
+    "provider_date_period_mismatches": 0,
+    "raw_revenue_values_saved_to_research": false
+  },
+  "temporary_sqlite": {
+    "bytes_before_cleanup": 237568,
+    "cleanup": "PASS"
+  },
+  "resources": {
+    "elapsed_seconds": 2.141,
+    "peak_rss_bytes": 28995584,
+    "environment": "local Windows process; not Render or GitHub Actions"
+  },
+  "prior_concentration_regression": {
+    "historical_reported_result": "35 tests passed in prior phase",
+    "rerun_this_phase": false
+  },
+  "blockers": [
+    "FinMind documents personal/non-commercial use as allowed and internal company/commercial use as requiring Sponsor Pro; exact treatment of private cross-service long-term storage is not stated explicitly.",
+    "Full 1447-symbol real historical backfill has not been started.",
+    "GitHub Actions artifact flow, Render SQLite sync, and the 21:00 maintenance FLEX remain unimplemented and unverified."
+  ],
+  "safety": {
+    "production_system_modified": false,
+    "production_database_written": false,
+    "render_deployed_or_restarted": false,
+    "scheduled_workflow_enabled": false,
+    "line_sent": false
+  }
+}
