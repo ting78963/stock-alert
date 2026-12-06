@@ -148,6 +148,97 @@ def payload_from_matrices(trade_date: str, symbols: Sequence[str],
     return {"schema": SCHEMA, "trade_date": day, "rows": rows}, coverage
 
 
+def load_f10_symbols(db_path: str | Path) -> list[str]:
+    """Read the current F10 member universe from its existing SQLite file."""
+    path = Path(db_path)
+    if not path.is_file():
+        raise ChipSyncError("f10_database_missing")
+    uri = path.resolve().as_uri() + "?mode=ro"
+    try:
+        with sqlite3.connect(uri, uri=True, timeout=3) as conn:
+            values = [str(row[0]).strip() for row in
+                      conn.execute("SELECT symbol FROM member ORDER BY symbol")]
+    except sqlite3.Error as exc:
+        raise ChipSyncError("f10_member_read_failed") from exc
+    if not values or any(not value for value in values) or len(set(values)) != len(values):
+        raise ChipSyncError("f10_member_universe_invalid")
+    return values
+
+
+def project_provider_payload(payload: Mapping[str, object], expected_trade_date: str,
+                             expected_symbols: Sequence[str]) -> tuple[dict, dict]:
+    """Project a full provider snapshot onto the *current* F10 universe.
+
+    Extra SnowyOwl symbols are ignored. Every current F10 symbol must be present
+    as a source row; absent measurements remain NULL. This distinguishes a
+    genuine missing value from a truncated/incomplete source payload.
+    """
+    if not isinstance(payload, Mapping) or payload.get("schema") != SCHEMA:
+        raise ChipSyncError("invalid_payload_schema")
+    day = _iso_day(payload.get("trade_date"))
+    expected = _iso_day(expected_trade_date)
+    if day != expected:
+        raise ChipSyncError("source_date_not_expected_trading_date")
+    if payload.get("data_class") != "PROVIDER_SNAPSHOT":
+        raise ChipSyncError("provider_data_class_required")
+    symbols = [str(value).strip() for value in expected_symbols]
+    if not symbols or any(not value for value in symbols) or len(set(symbols)) != len(symbols):
+        raise ChipSyncError("invalid_expected_symbol_universe")
+    rows = payload.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise ChipSyncError("provider_rows_missing")
+    source = {}
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ChipSyncError("invalid_row")
+        sid = str(row.get("stock_id") or "").strip()
+        if not sid or sid in source:
+            raise ChipSyncError("empty_or_duplicate_stock_id")
+        if _iso_day(row.get("trade_date")) != day:
+            raise ChipSyncError("mixed_trade_dates")
+        source[sid] = tuple(_finite_or_none(row.get(field), field) for field in FIELDS)
+    declared = payload.get("source_symbol_count")
+    try:
+        declared_count = int(declared)
+    except (TypeError, ValueError, OverflowError):
+        raise ChipSyncError("provider_source_count_missing") from None
+    if isinstance(declared, bool) or declared_count != len(source):
+        raise ChipSyncError("provider_source_count_mismatch")
+    projected_rows = [
+        {"stock_id": sid, "trade_date": day,
+         **dict(zip(FIELDS, source.get(sid, (None, None, None))))}
+        for sid in symbols
+    ]
+    coverage = {field: sum(row[field] is not None for row in projected_rows)
+                for field in FIELDS}
+    return ({"schema": SCHEMA, "trade_date": day, "rows": projected_rows},
+            {"symbols": len(symbols), "valid": coverage,
+             "missing": {field: len(symbols) - count for field, count in coverage.items()},
+             "complete": sum(all(row[field] is not None for field in FIELDS)
+                              for row in projected_rows)})
+
+
+def read_latest_for_day(db_path: str | Path, stock_id: str,
+                        expected_trade_date: str) -> dict | None:
+    """Read only a same-day row; stale data is never returned as current."""
+    path = Path(db_path)
+    if not path.is_file():
+        return None
+    uri = path.resolve().as_uri() + "?mode=ro"
+    try:
+        with sqlite3.connect(uri, uri=True, timeout=2) as conn:
+            row = conn.execute(
+                "SELECT trade_date, concentration_1d, concentration_3d, concentration_5d "
+                "FROM chip_concentration_latest WHERE stock_id=?",
+                (str(stock_id).strip(),),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or row[0] != _iso_day(expected_trade_date):
+        return None
+    return dict(zip(("trade_date", *FIELDS), row))
+
+
 def _connect_existing_rw(db_path: str | Path) -> sqlite3.Connection:
     path = Path(db_path)
     if not path.is_file():
@@ -187,6 +278,9 @@ def sync_latest(db_path: str | Path, payload: Mapping[str, object],
         newest = conn.execute(f"SELECT MAX(trade_date) FROM {TABLE}").fetchone()[0]
         if newest and day < newest:
             raise ChipSyncError("refuse_stale_overwrite")
+        placeholders = ",".join("?" for _ in rows)
+        conn.execute(f"DELETE FROM {TABLE} WHERE stock_id NOT IN ({placeholders})",
+                     [row[0] for row in rows])
         conn.executemany(
             f"INSERT INTO {TABLE} ({','.join(COLUMNS)}) VALUES (?,?,?,?,?) "
             "ON CONFLICT(stock_id) DO UPDATE SET "

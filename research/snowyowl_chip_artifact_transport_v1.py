@@ -22,7 +22,8 @@ import zipfile
 from io import BytesIO
 
 from research.snowyowl_chip_sync_v1 import (
-    SCHEMA, ChipSyncError, decode_transport_payload, sync_latest,
+    SCHEMA, ChipSyncError, decode_transport_payload, load_f10_symbols,
+    project_provider_payload, sync_latest,
 )
 
 API = "https://api.github.com"
@@ -194,6 +195,30 @@ def pull_artifact_id_and_sync(db_path: str | Path, repo: str, artifact_id: int,
     result = sync_latest(db_path, payload, expected_trade_date, expected_symbols)
     return {**result, "artifact_id": artifact_id,
             "archive_bytes": archive_bytes, "json_bytes": json_bytes}
+
+
+def pull_provider_artifact_and_sync(db_path: str | Path, f10_db_path: str | Path,
+                                    repo: str, artifact_name: str, token: str,
+                                    expected_trade_date: str,
+                                    branch: str | None = None,
+                                    timeout: float = 20, opener=None) -> dict:
+    """Download a provider snapshot, project to live F10, then atomically sync.
+
+    F10 is read-only and is not copied into a second maintained roster. The
+    provider artifact may contain a larger SnowyOwl universe; only current F10
+    members are persisted. A missing F10 member row rejects the whole batch,
+    while missing concentration cells remain NULL.
+    """
+    symbols = load_f10_symbols(f10_db_path)
+    artifact_id = latest_artifact_id(repo, artifact_name, token, branch, timeout, opener)
+    raw, archive_bytes, json_bytes = download_artifact_json(
+        repo, artifact_id, token, timeout, opener
+    )
+    projected, coverage = project_provider_payload(raw, expected_trade_date, symbols)
+    result = sync_latest(db_path, projected, expected_trade_date, symbols)
+    return {**result, "artifact_id": artifact_id,
+            "archive_bytes": archive_bytes, "json_bytes": json_bytes,
+            "f10_coverage": coverage}
 
 
 def synthetic_payload(trade_date: str, count: int = 1447) -> dict:
