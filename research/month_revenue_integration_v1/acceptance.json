@@ -63,5 +63,48 @@
     "worker_restarted": false,
     "formal_schedule_enabled": false,
     "production_worker_feature_flag_changed": false
+  },
+  "followup_2026_12_06": {
+    "status": "LOCAL_SYNTHETIC_PASS_CROSS_SERVICE_BLOCKED",
+    "base_commit": "71e9540a2bbf550687b02e3341cd9cd958877f33",
+    "tests": {
+      "total": 77,
+      "passed": 77,
+      "failed": 0,
+      "errors": 0,
+      "elapsed_seconds": 3.12,
+      "new_acquisition_day_tests": 8,
+      "artifact_merge_acquisition_date_preservation": true
+    },
+    "features": {
+      "system_first_observed_date": true,
+      "natural_calendar_day_number": true,
+      "historical_backfill_does_not_set_day_one": true,
+      "correction_preserves_first_observed_date": true,
+      "legacy_sqlite_schema_additive_migration": true,
+      "research_flex_preview_only": true
+    },
+    "synthetic_scope": {
+      "data_class": "SYNTHETIC_ONLY",
+      "real_finmind_requests": 0,
+      "real_snowyowl_requests": 0,
+      "github_actions_run": false,
+      "render_shell_run": false,
+      "render_database_write": false,
+      "real_f10_backfill": false
+    },
+    "blockers": [
+      "Dynamic authoritative F10 roster is available on Render but has no implemented secure feed to GitHub Actions.",
+      "Connected tools cannot dispatch the private GitHub Actions workflow or execute Render Shell, so real cross-service transfer remains unverified.",
+      "FinMind public terms do not clearly establish permission for this specific long-term private Artifact-to-Render SQLite storage flow; full-market real backfill remains blocked pending explicit confirmation or applicable license."
+    ],
+    "resource_measurement": {
+      "this_run_peak_rss": null,
+      "this_run_disk_delta": null,
+      "prior_local_synthetic_peak_rss_bytes": 37814272,
+      "prior_local_synthetic_sqlite_bytes": 1368064,
+      "prior_local_synthetic_artifact_zip_bytes": 339831,
+      "measurement_note": "Prior local synthetic measurements are not Actions or Render measurements."
+    }
   }
 }

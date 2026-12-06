@@ -1,0 +1,12 @@
+{
+  "branch": "research/month-revenue-v1",
+  "base_commit": "71e9540a2bbf550687b02e3341cd9cd958877f33",
+  "files": {
+    "research/month_revenue_pilot_v1.py": "cf9bef099efe9b3f9fc5be2ace4f278c49f4ca4a596fb868cf3222949072508c",
+    "research/month_revenue_daily_v1.py": "058285f1422cf00dd2d1c89c9dc9726194cf11664f3599b75a7c5a517c9795a3",
+    "research/month_revenue_flex_prototype_v1.py": "f8fc1b795486892712b01b0cc59687e0eb4abe280793e883a3eefa4590af18c1",
+    "tests/test_month_revenue_observation_day_v1.py": "a11bbb0965a2d2019a662d6ffebb174866ccf9e3bc07d740b9dc37021367f0a5",
+    "research/month_revenue_integration_v1/cross_service_followup_20261206.md": "1a3daf8e021d9afbc2d48679dc02216c14a9662d5fa80b7ee7bd3b150b6d67e4",
+    "research/month_revenue_integration_v1/acceptance.json": "95e6d550eb0583d07ad83a3f9cece74bd7291e3d03933d34ddb8354de142da73"
+  }
+}

@@ -172,9 +172,14 @@ def _create_schema(conn: sqlite3.Connection) -> None:
           mom_pct REAL NULL,
           months_high INTEGER NULL,
           create_time TEXT NULL,
+          first_observed_date TEXT NULL,
           PRIMARY KEY(stock_id, revenue_year, revenue_month)
         )
     """)
+    # Upgrade an existing research/production table without replacing its rows.
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(stock_month_revenue)")}
+    if "first_observed_date" not in columns:
+        conn.execute("ALTER TABLE stock_month_revenue ADD COLUMN first_observed_date TEXT NULL")
 
 
 def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
@@ -182,16 +187,18 @@ def _upsert(conn: sqlite3.Connection, rows: list[dict]) -> None:
     conn.executemany("""
       INSERT INTO stock_month_revenue(
         stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,
-        months_high,create_time
-      ) VALUES(?,?,?,?,?,?,?,?,?)
+        months_high,create_time,first_observed_date
+      ) VALUES(?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(stock_id,revenue_year,revenue_month) DO UPDATE SET
         provider_date=excluded.provider_date,revenue=excluded.revenue,
         yoy_pct=excluded.yoy_pct,mom_pct=excluded.mom_pct,
-        months_high=excluded.months_high,create_time=excluded.create_time
+        months_high=excluded.months_high,create_time=excluded.create_time,
+        first_observed_date=COALESCE(stock_month_revenue.first_observed_date,
+                                     excluded.first_observed_date)
     """, [
         (r["stock_id"], r["revenue_year"], r["revenue_month"], r["provider_date"],
          r["revenue"], r["yoy_pct"], r["mom_pct"], r["months_high"],
-         r["create_time"] or None)
+         r["create_time"] or None, r.get("first_observed_date"))
         for r in rows
     ])
 

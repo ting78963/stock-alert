@@ -114,6 +114,20 @@ def correction_due(last_check: date | str | None, today: date | str,
     return (current - previous).days >= interval_days
 
 
+def acquisition_day_number(first_observed_date: str | None,
+                           as_of_date: date | str) -> int | None:
+    """Return natural-calendar Day N from first successful retrieval (Day 1)."""
+    if not first_observed_date:
+        return None
+    try:
+        first = date.fromisoformat(str(first_observed_date))
+        current = date.fromisoformat(as_of_date) if isinstance(as_of_date, str) else as_of_date
+    except (TypeError, ValueError):
+        return None
+    delta = (current - first).days
+    return delta + 1 if delta >= 0 else None
+
+
 def _recompute_symbol(conn: sqlite3.Connection, sid: str) -> None:
     rows = conn.execute(
         f"SELECT provider_date,revenue_year,revenue_month,revenue,create_time FROM {TABLE} "
@@ -291,6 +305,14 @@ def run_incremental(db_path: str | Path, symbols: Sequence[str], target_period: 
                     break
                 continue
             if got_rows is not None:
+                # Only the current target month receives a first-observed date.
+                # Older rows fetched to fill gaps or corrections remain NULL,
+                # so historical backfill cannot masquerade as Day 1.
+                target_idx = month_index(target_period)
+                for revenue_row in got_rows:
+                    revenue_row["first_observed_date"] = (
+                        today if mode == "pending" and revenue_row["period_index"] == target_idx
+                        else None)
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     if got_rows:
@@ -425,9 +447,15 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
     try:
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("ATTACH DATABASE ? AS revenue_snapshot", (str(source.resolve()),))
-        if _table_columns(conn, "revenue_snapshot", TABLE) != (
-                "stock_id", "revenue_year", "revenue_month", "provider_date", "revenue",
-                "yoy_pct", "mom_pct", "months_high", "create_time"):
+        source_columns = _table_columns(conn, "revenue_snapshot", TABLE)
+        legacy_columns = ("stock_id", "revenue_year", "revenue_month", "provider_date", "revenue",
+                          "yoy_pct", "mom_pct", "months_high", "create_time")
+        if source_columns == legacy_columns:
+            # Older research artifacts are upgraded additively; prior rows
+            # have no trustworthy acquisition date and therefore become NULL.
+            conn.execute(f"ALTER TABLE revenue_snapshot.{TABLE} "
+                         "ADD COLUMN first_observed_date TEXT NULL")
+        elif source_columns != legacy_columns + ("first_observed_date",):
             raise MonthRevenueError("snapshot_table_schema_mismatch")
         source_count, distinct_count, min_day, max_day = conn.execute(
             f"SELECT COUNT(*),COUNT(DISTINCT stock_id),MIN(provider_date),MAX(provider_date) "
@@ -452,7 +480,11 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
                      "stock_id TEXT NOT NULL,revenue_year INTEGER NOT NULL,revenue_month INTEGER NOT NULL "
                      "CHECK(revenue_month BETWEEN 1 AND 12),provider_date TEXT NOT NULL,revenue REAL NOT NULL,"
                      "yoy_pct REAL NULL,mom_pct REAL NULL,months_high INTEGER NULL,create_time TEXT NULL,"
+                     "first_observed_date TEXT NULL,"
                      "PRIMARY KEY(stock_id,revenue_year,revenue_month))")
+        target_columns = _table_columns(conn, "main", TABLE)
+        if target_columns == legacy_columns:
+            conn.execute(f"ALTER TABLE main.{TABLE} ADD COLUMN first_observed_date TEXT NULL")
         if _table_columns(conn, "main", TABLE) != _table_columns(conn, "revenue_snapshot", TABLE):
             raise MonthRevenueError("target_table_schema_mismatch")
         conn.execute(f"CREATE TABLE IF NOT EXISTS main.{META_TABLE} (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -460,12 +492,13 @@ def merge_snapshot_db(target_db: str | Path, snapshot_db: str | Path,
         if existing_period and month_index(str(manifest["target_period"])) < month_index(existing_period[0]):
             raise MonthRevenueError("stale_revenue_snapshot")
         conn.execute(f"""INSERT INTO main.{TABLE}
-          SELECT stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,months_high,create_time
+          SELECT stock_id,revenue_year,revenue_month,provider_date,revenue,yoy_pct,mom_pct,months_high,create_time,first_observed_date
           FROM revenue_snapshot.{TABLE}
           WHERE 1
           ON CONFLICT(stock_id,revenue_year,revenue_month) DO UPDATE SET
            provider_date=excluded.provider_date,revenue=excluded.revenue,yoy_pct=excluded.yoy_pct,
-           mom_pct=excluded.mom_pct,months_high=excluded.months_high,create_time=excluded.create_time
+           mom_pct=excluded.mom_pct,months_high=excluded.months_high,create_time=excluded.create_time,
+           first_observed_date=COALESCE(main.{TABLE}.first_observed_date,excluded.first_observed_date)
           WHERE excluded.provider_date>=main.{TABLE}.provider_date""")
         conn.execute(f"INSERT INTO main.{META_TABLE}(key,value) VALUES('target_period',?) "
                      f"ON CONFLICT(key) DO UPDATE SET value=excluded.value", (manifest["target_period"],))
