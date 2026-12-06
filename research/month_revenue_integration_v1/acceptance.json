@@ -72,7 +72,8 @@
       "passed": 77,
       "failed": 0,
       "errors": 0,
-      "elapsed_seconds": 3.12,
+      "elapsed_seconds": 3.157,
+      "wall_clock_seconds": 3.606,
       "new_acquisition_day_tests": 8,
       "artifact_merge_acquisition_date_preservation": true
     },
@@ -99,8 +100,9 @@
       "FinMind public terms do not clearly establish permission for this specific long-term private Artifact-to-Render SQLite storage flow; full-market real backfill remains blocked pending explicit confirmation or applicable license."
     ],
     "resource_measurement": {
-      "this_run_peak_rss": null,
-      "this_run_disk_delta": null,
+      "this_run_peak_rss_bytes": 44630016,
+      "this_run_peak_rss_mib": 42.57,
+      "this_run_disk_delta": "0 persistent bytes; temporary test data cleaned",
       "prior_local_synthetic_peak_rss_bytes": 37814272,
       "prior_local_synthetic_sqlite_bytes": 1368064,
       "prior_local_synthetic_artifact_zip_bytes": 339831,

@@ -4,7 +4,7 @@
 
 沿用分支 `research/month-revenue-v1`，基準 commit `71e9540a2bbf550687b02e3341cd9cd958877f33`。只補月營收首次取得日期、Day N 與個股 FLEX 研究原型，未重做前輪整合架構。
 
-- 本輪實際重跑月營收與 SnowyOwl 合成回歸：**77/77 PASS、0 FAIL、0 ERROR**，3.120 秒。
+- 本輪實際重跑月營收與 SnowyOwl 合成回歸：**77/77 PASS、0 FAIL、0 ERROR**；unittest 3.157 秒，PowerShell 量測總牆鐘 3.606 秒。
 - 其中新增日期／Day N／跨月／更正／歷史回補／舊 schema／FLEX／Artifact-to-SQLite 合併保留取得日測試：**8/8 PASS**。
 - 本機合成整合測試涵蓋私有 Artifact 下載 mock、F10 roster 雜湊拒絕、SQLite 交易回滾、兩模組故障隔離及單一維護 FLEX。
 - 本輪沒有執行 GitHub Actions，也沒有 Render Shell 或 Render 磁碟命令執行能力。因此**沒有完成真實 Actions → Render 跨服務傳輸**，亦未宣稱其通過。
@@ -27,7 +27,7 @@ python -m unittest tests.test_month_revenue_pilot_v1 tests.test_month_revenue_ba
 
 驗證情境包括 Day 1／Day N、缺漏與未來日期、歷史回補不冒充 Day 1、下月重新 Day 1、營收更正保留首次日期、舊 SQLite schema 無損增欄、FLEX 顯示完整日期與來源，以及先前 69 項合成整合與集中度回歸。這些是離線測試，不能代表真實 GitHub/Render 連線成功。
 
-資源：本輪測試共 3.017 秒。未取得跨服務 RSS／磁碟實測值；前輪 1447 檔合成端到端本機測量為 37,814,272 bytes 峰值 RSS、SQLite 1,368,064 bytes、Artifact ZIP 339,831 bytes、建檔 0.325 秒。此數字不是本輪 Render 或 Actions 實測。
+資源：本輪本機測得峰值 RSS **44,630,016 bytes（42.57 MiB）**；測試使用的暫存目錄由測試清理，未留下持久資料增量。未取得 Actions／Render RSS 或磁碟實測值。前輪 1447 檔合成端到端本機測量為 37,814,272 bytes 峰值 RSS、SQLite 1,368,064 bytes、Artifact ZIP 339,831 bytes、建檔 0.325 秒。以上都不是本輪 Render 或 Actions 實測。
 
 ## 尚未完成與阻擋
 
