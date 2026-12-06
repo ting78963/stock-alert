@@ -46,3 +46,26 @@ python -m unittest tests.test_month_revenue_pilot_v1 tests.test_month_revenue_ba
 ## 安全狀態
 
 只在隔離研究分支的 checkout 修改檔案。未修改 main，未合併、部署、重啟、啟用排程或發送 LINE，未寫入正式 SQLite，未呼叫 FinMind／SnowyOwl API。
+
+## F10 動態名單接續（研究候選）
+
+- Worker 候選在既有 F10 成功後才呼叫可選 publisher；`F10_ROSTER_PUBLISH_ENABLED` 預設 `0`。Sequential mode 的呼叫點位於既有 `maybe_restart_after_maintenance` 之後；F10 的 `stage_done` 與 RESTART gate 不共用 publisher 狀態。舊維護模式只在 `mode=update` 且回傳碼為 0 後呼叫。publisher 的錯誤被局部攔截，不能回傳失敗去改寫 F10 成功狀態。
+- Publisher 以 SQLite `mode=ro` 讀取 `member.symbol`，只序列化三欄：`data_date`、排序後 `symbols`、`symbols_sha256`。固定目的為既有私有 repo `ting78963/snowyowl-chip-probe-test` 的 `main:data/f10_roster.json`；不傳完整 F10 DB、名稱、F10 歷史量能或成員來源欄位。使用 GitHub Contents API HTTPS，5秒單請求逾時；用現有檔案 blob SHA 更新，內容相同則不建立新 commit，舊日期不能蓋新日期。每日期的 attempt marker 避免重複提交。
+- Actions provider template 改讀 `data/f10_roster.json`，在任何 FinMind 請求之前驗證精確欄位、日期與名單 SHA。合成 Artifact template 改用動態生成的短名單 envelope，仍是手動模板，沒有 schedule。
+- 本機隔離驗收包含 F10 DB 唯讀輸出、名單變更更新、相同內容不重複 commit、舊名單拒絕覆蓋、錯誤遮蔽、日期/hash 驗證、動態名單驅動合成 SQLite Artifact 到 Render adapter 的本機 merge，以及 Worker hook 預設關閉/RESTART gate 順序檢查。這是 mock/本機驗證，**不是 GitHub Actions 或 Render 的真實跨服務通過**。
+
+### 本輪權限與實際跨服務狀態
+
+- GitHub 整合工具對該私有測試庫讀回 `private=true`、default branch `main`，目前連線身分具有 `admin/push` repository permission。這只證明 Codex GitHub 連線；**無法讀取 Render 既有 Secret 的值或 fine-grained PAT 具體權限**，也沒有使用它。
+- Render 名單 publisher 所需最小權限是目標私有 repo 的 `Contents: read/write`（repo metadata read 為 GitHub API 要求）；Artifact pull 另需 `Actions: read`。Actions 自身可用 repo-scoped `GITHUB_TOKEN` 的 `contents: read` 讀名單、`actions: write` 上傳 Artifact。Render 目前保存的 token scope 未能確認，因此尚不能證明其能完成 Contents 寫入。
+- 可用 GitHub 工具能讀私有 repo 與工作流程檔，但沒有 `workflow_dispatch` 操作；Render 整合沒有 Shell/exec 工具。因此本輪沒有執行真實 GitHub Actions，也沒有在 Render 建立暫存 SQLite 或測量 Render RSS／磁碟。未以 mock 結果冒充跨服務驗收。
+- 已查 FinMind 官方[方案與授權說明](https://finmind.github.io/en/Pricing/)：Free／Backer／Sponsor 僅個人／非商業用途；內部公司系統屬 Sponsor Pro 商業授權範例；所有方案都禁止原始資料再散佈或建立鏡像 API。[官方資料授權頁](https://finmind.github.io/Disclaimer/)仍須搭配各資料集條件。現有資訊不能確定本系統的帳戶方案與「私有 Artifact 傳至自有 Render SQLite」用途相符，故 F10 全市場真實歷史回補仍 STOP/BLOCKED。
+
+本輪狀態：**LOCAL_SYNTHETIC_PASS / REAL_GITHUB_ACTIONS_BLOCKED / REAL_RENDER_SHELL_BLOCKED / FINMIND_BACKFILL_BLOCKED**。未啟用正式日排程，未修改 Render 環境或呼叫任何真實行情 API。
+
+## 本次最終回歸
+
+- 月營收、集中度、F10 動態名單及 Worker hook 合計 **88/88 PASS、0 FAIL、0 ERROR**。
+- 新增 F10 動態名單測試 **11/11 PASS**；包括 Actions envelope 日期/hash 拒絕、F10 名單變更後 Contents file 更新、相同內容 idempotent、舊名單拒絕覆蓋、模擬 GitHub 404 create／200 update、F10 roster 到 synthetic Artifact 再到暫存 SQLite、publisher 失敗隔離與未啟用預設。
+- unittest 3.077 秒；PowerShell wall clock 3.418 秒；本機峰值 RSS 43,438,080 bytes（41.43 MiB）。測試暫存 SQLite／Artifact 已清除，沒有持久磁碟增量。
+- 這 88 項皆為本機 mock／synthetic；真實 Actions run 數、Render 暫存 SQLite寫入、Render RSS與磁碟差值仍為 UNKNOWN/BLOCKED。

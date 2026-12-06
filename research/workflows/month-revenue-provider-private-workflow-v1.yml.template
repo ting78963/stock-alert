@@ -1,9 +1,9 @@
 name: Monthly revenue incremental producer (private, manual template)
 
 # Inactive template. It is not under .github/workflows and has no schedule.
-# Before running: place the *current* Render F10 roster in this private repo as
-# f10_symbols.json and seed the first full-history Artifact. Render rejects a
-# roster hash mismatch, so a stale roster cannot be synchronized.
+# Inactive manual template; no schedule. The private repo's data/f10_roster.json
+# is published after the existing Render F10 maintenance succeeds. Provider mode
+# validates the roster date and SHA-256 before making any FinMind request.
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +40,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: >-
           python -m research.month_revenue_actions_v1
-          --symbols-file f10_symbols.json
+          --symbols-file data/f10_roster.json
           --db "$RUNNER_TEMP/month_revenue.sqlite3"
           --artifact-output "$RUNNER_TEMP/month_revenue_snapshot.zip"
           --as-of-date "$(TZ=Asia/Taipei date +%F)"

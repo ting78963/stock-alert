@@ -1,0 +1,14 @@
+{
+  "branch": "research/month-revenue-v1",
+  "base_commit": "58ea419a58f8e50482a07a501ffb6ab0d504f3fc",
+  "files": {
+    "production_worker_v2_shared_ws.py": "61a0d5e27a10a165af992e568b5ae83e25e17009e7aea130a974849d297c93d6",
+    "research/f10_roster_publish_v1.py": "876ce18f3e0d82ec54b213c129ed436a16fe59e4c345dfee3659240ef5735070",
+    "research/month_revenue_actions_v1.py": "15818d3bb0b1b5e5919c3ab8e303a26e4c9b149dbc4bd078dbac23db6c42c603",
+    "research/workflows/month-revenue-private-artifact-test-v1.yml.template": "4a69189fc841c22a6477a3b7aadcd9ae63615256cf1827f8feaed3a48822c2f9",
+    "research/workflows/month-revenue-provider-private-workflow-v1.yml.template": "807ed4a8d89ef13ec116adc06e4a2f92de94d28e38fdeca99c52e45b76f43058",
+    "tests/test_f10_roster_publish_v1.py": "613c21d051d360ddc18a3d9517792d35301b7235aea0952b7f2d036f1aa5bce5",
+    "research/month_revenue_integration_v1/cross_service_followup_20261206.md": "9e8f4ede32fbcb4e0786d2c434ca07fb594bc154e1cfbf40ee2966c2e1a46ee8",
+    "research/month_revenue_integration_v1/acceptance.json": "aefde466a126707684405dbd843afb19a436745dfd088063f0f41be0af4f1f7c"
+  }
+}

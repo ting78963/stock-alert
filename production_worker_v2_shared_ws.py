@@ -379,6 +379,22 @@ def _optional_chip_maintenance_tick(now):
         print(f"[CHIP MAINT] isolated hook failure type={type(exc).__name__}", flush=True)
 
 
+def _optional_f10_roster_publish(day):
+    """Best-effort F10 roster sync; never gates F10, recognition, or restart."""
+    if os.environ.get("F10_ROSTER_PUBLISH_ENABLED", "0").strip() != "1":
+        return
+    try:
+        from research.f10_roster_publish_v1 import publish_once_after_f10
+        state_root=Path(os.environ.get("PRODUCTION_STATE_DIR",BASE/"_production_output"))
+        result=publish_once_after_f10(
+            state_root/"f10_baseline_v1.sqlite3",str(day),
+            state_root/"daily_maintenance_state"/f"f10_roster_{day}.json")
+        print(f"[F10 ROSTER] status={result.get('status')} date={day}"
+              f" reason={result.get('reason','-')}",flush=True)
+    except BaseException as exc:
+        print(f"[F10 ROSTER] isolated failure type={type(exc).__name__}",flush=True)
+
+
 def f10_maintenance_loop():
     """Legacy F10 maintenance remains available only when sequential staging mode is OFF."""
     import subprocess
@@ -398,6 +414,8 @@ def f10_maintenance_loop():
             try:
                 rc=subprocess.call([sys.executable,str(script),"--mode",mode,"--pause","0.15"],cwd=str(BASE),env=os.environ.copy())
                 print(f"[F10 MAINT] done mode={mode} rc={rc}",flush=True)
+                if rc==0 and mode=="update":
+                    _optional_f10_roster_publish(n.date().isoformat())
             except BaseException as e:
                 print(f"[F10 MAINT FAIL] {type(e).__name__}: {e}",flush=True)
             if after_close:last_attempt_day=n.date().isoformat()
@@ -738,6 +756,10 @@ def daily_history_maintenance_loop():
             maybe_restart_after_maintenance(day,stage_done,notified_at)
         except Exception as exc:
             print(f"[DAILY RESTART] check failed {type(exc).__name__}: {exc}",flush=True)
+        # Run after the restart gate. This optional, bounded publication has a
+        # separate marker and cannot change the existing DAILY_K/F10 gate.
+        if "F10" in stage_done:
+            _optional_f10_roster_publish(day)
         # The sequential maintenance mode disables f10_maintenance_loop, so
         # run the same opt-in hook from this already-existing loop as well.
         _optional_chip_maintenance_tick(n)

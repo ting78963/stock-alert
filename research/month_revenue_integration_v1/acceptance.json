@@ -108,5 +108,67 @@
       "prior_local_synthetic_artifact_zip_bytes": 339831,
       "measurement_note": "Prior local synthetic measurements are not Actions or Render measurements."
     }
+  },
+  "f10_roster_followup_2026_12_06": {
+    "status": "LOCAL_SYNTHETIC_PASS_REAL_CROSS_SERVICE_BLOCKED",
+    "branch": "research/month-revenue-v1",
+    "base_commit": "58ea419a58f8e50482a07a501ffb6ab0d504f3fc",
+    "tests": {
+      "total": 88,
+      "passed": 88,
+      "failed": 0,
+      "errors": 0,
+      "elapsed_seconds": 3.077,
+      "wall_clock_seconds": 3.418,
+      "f10_roster_specific_passed": 11
+    },
+    "resource_measurement": {
+      "local_peak_rss_bytes": 43438080,
+      "local_peak_rss_mib": 41.43,
+      "persistent_disk_delta": "0 bytes; temporary test data cleaned",
+      "render_rss": null,
+      "render_disk_delta": null
+    },
+    "roster_contract": {
+      "repository": "ting78963/snowyowl-chip-probe-test",
+      "branch": "main",
+      "path": "data/f10_roster.json",
+      "fields_only": ["data_date", "symbols", "symbols_sha256"],
+      "database_transmitted": false,
+      "read_only_f10_source": true,
+      "old_date_overwrite_rejected": true,
+      "same_payload_write_skipped": true,
+      "worker_hook_default_enabled": false,
+      "f10_and_restart_gate_mutated_on_publish_failure": false
+    },
+    "external_execution": {
+      "github_app_repo_private": true,
+      "github_app_repo_permission": "admin/push",
+      "render_secret_token_scope_verified": false,
+      "real_github_actions_run_this_round": false,
+      "real_render_shell_run_this_round": false,
+      "real_artifact_download": false,
+      "render_temp_sqlite_write": false,
+      "formal_schedule_enabled": false,
+      "finmind_requests": 0,
+      "finmind_full_market_backfill": false
+    },
+    "required_permissions": {
+      "render_f10_roster_publisher": "private target repo Contents read/write",
+      "render_artifact_downloader": "private target repo Actions read",
+      "actions_consumer": "repo-scoped GITHUB_TOKEN Contents read; Actions write for artifact upload"
+    },
+    "blockers": [
+      "The Render-stored GitHub token's repository and Contents write / Actions read permissions cannot be inspected without exposing or using the secret.",
+      "The connected GitHub tool is read/write for repository files but has no workflow_dispatch operation; Render integration exposes no Shell/exec operation.",
+      "FinMind authorization for this exact private artifact and persistent SQLite storage flow is not confirmed; full-market real backfill was not run."
+    ],
+    "safety": {
+      "main_modified": false,
+      "render_modified": false,
+      "worker_restarted": false,
+      "production_sqlite_written": false,
+      "line_messages_sent": 0
+    }
   }
 }

@@ -18,6 +18,7 @@ from research.month_revenue_daily_v1 import (
     create_snapshot_archive, run_incremental, validate_symbols,
 )
 from research.month_revenue_pilot_v1 import _get_rows, parse_provider_rows
+from research.f10_roster_publish_v1 import load_roster_file
 
 
 def make_synthetic_db(db_path: str | Path, symbols: list[str], target_period: str) -> None:
@@ -65,7 +66,15 @@ def main(argv=None) -> int:
         date.fromisoformat(args.as_of_date)
         target_period = (target_period_for_day(args.as_of_date)
                          if args.target_period == "auto" else args.target_period)
-        symbols = validate_symbols(json.loads(Path(args.symbols_file).read_text(encoding="utf-8"))["symbols"])
+        roster_doc = json.loads(Path(args.symbols_file).read_text(encoding="utf-8"))
+        if set(roster_doc) == {"data_date", "symbols", "symbols_sha256"}:
+            symbols = load_roster_file(args.symbols_file, args.as_of_date)
+        elif args.mode == "provider":
+            raise ValueError("dated_f10_roster_required")
+        else:
+            # Backward compatible for local synthetic fixtures; real provider
+            # mode must use the dated, hash-verified dynamic F10 roster.
+            symbols = validate_symbols(roster_doc["symbols"])
         summary = {"source": "SYNTHETIC", "updated_symbols": [], "pending_symbols": [], "failed_symbols": []}
         if args.mode == "synthetic":
             make_synthetic_db(args.db, symbols, target_period)
