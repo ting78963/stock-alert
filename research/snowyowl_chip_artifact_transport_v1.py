@@ -221,6 +221,18 @@ def pull_provider_artifact_and_sync(db_path: str | Path, f10_db_path: str | Path
             "f10_coverage": coverage}
 
 
+def coverage_summary(rows: Sequence[Mapping[str, object]], symbol_count: int) -> dict:
+    """Summarize projected F10 cells without converting NULL to zero."""
+    fields = ("concentration_1d", "concentration_3d", "concentration_5d")
+    valid = {field: sum(row.get(field) is not None for row in rows) for field in fields}
+    return {
+        "symbols": int(symbol_count),
+        "valid": valid,
+        "missing": {field: int(symbol_count) - count for field, count in valid.items()},
+        "complete": sum(all(row.get(field) is not None for field in fields) for row in rows),
+    }
+
+
 def pull_latest_chip_artifact_and_sync(db_path: str | Path, f10_db_path: str | Path,
                                        repo: str, artifact_name: str, token: str,
                                        expected_trade_date: str,
@@ -238,7 +250,8 @@ def pull_latest_chip_artifact_and_sync(db_path: str | Path, f10_db_path: str | P
         raise ArtifactTransportError("artifact_data_class_mismatch")
     validate_latest_package(payload, expected_trade_date, symbols)
     result = sync_latest(db_path, payload, expected_trade_date, symbols)
-    return {**result, "artifact_id": artifact_id,
+    coverage = coverage_summary(payload.get("rows", []), len(symbols))
+    return {**result, "f10_coverage": coverage, "artifact_id": artifact_id,
             "archive_bytes": archive_bytes, "json_bytes": json_bytes}
 
 

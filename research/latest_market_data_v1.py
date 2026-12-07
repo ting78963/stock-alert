@@ -287,6 +287,11 @@ def sync_revenue_latest(db_path: str | Path, payload: Mapping, expected_date: st
             incoming = payload["data_updated_date"]
             if newest and incoming < newest:
                 raise LatestDataError("refuse_stale_revenue_package")
+            ids = [row[0] for row in rows]
+            marks = ",".join("?" for _ in ids)
+            previous_periods = dict(conn.execute(
+                f"SELECT stock_id,revenue_period FROM {REVENUE_TABLE} "
+                f"WHERE stock_id IN ({marks})", ids).fetchall())
             conn.executemany(f"""INSERT INTO {REVENUE_TABLE} VALUES(?,?,?,?,?,?,?,?,?,?,?)
               ON CONFLICT(stock_id) DO UPDATE SET
                 revenue_period=excluded.revenue_period,revenue=excluded.revenue,
@@ -304,10 +309,22 @@ def sync_revenue_latest(db_path: str | Path, payload: Mapping, expected_date: st
             conn.execute(f"DELETE FROM {REVENUE_TABLE} WHERE stock_id NOT IN ({marks})", ids)
             conn.commit()
             periods = [row[1] for row in rows if row[1] is not None]
+            period_counts = {}
+            for period in periods:
+                period_counts[period] = period_counts.get(period, 0) + 1
+            new_period_count = sum(
+                1 for row in rows if row[1] is not None
+                and (previous_periods.get(row[0]) is None
+                     or row[1] > previous_periods[row[0]])
+                and row[7] == incoming
+            )
             return {"status": "PASS", "rows_written": len(rows),
                     "symbols": len(rows), "updated": len(periods),
                     "pending": len(rows) - len(periods),
+                    "missing_count": len(rows) - len(periods),
                     "target_period": max(periods) if periods else None,
+                    "period_counts": dict(sorted(period_counts.items())),
+                    "new_period_count": new_period_count,
                     "data_updated_date": incoming, "table": REVENUE_TABLE}
     except LatestDataError:
         raise

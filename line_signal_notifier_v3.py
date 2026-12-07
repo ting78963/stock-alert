@@ -123,8 +123,89 @@ def _market_display_value(value):
     return f"{number:+.2f}%"
 
 
-def market_data_lines(event, db_path=None):
-    """Read optional latest-only chip/revenue rows without network or writes."""
+def _market_latest_completed_day(as_of_day):
+    """Return the locally covered latest completed TAIEX day before signal day.
+
+    This is read-only and never calls Fugle. A stale/missing coverage cursor
+    makes chip data unavailable instead of letting an older row look current.
+    """
+    import json
+    from datetime import date, timedelta
+    path = Path(os.environ.get(
+        "TAIEX_HISTORY_PATH",
+        "/var/data/stock-alert/market_data/taiex_daily.json"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("schema") != "taiex_daily_v1":
+            return None
+        covered = date.fromisoformat(str(payload.get("covered_through") or ""))
+        signal_day = date.fromisoformat(as_of_day)
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            return None
+        completed = [
+            date.fromisoformat(str(row.get("date")))
+            for row in rows if isinstance(row, dict)
+            and str(row.get("date", "")) < signal_day.isoformat()
+        ]
+        if not completed:
+            return None
+        latest = max(completed)
+        if covered < latest:
+            return None
+        # A Friday cursor is still current on Monday when the intervening
+        # calendar days are only the weekend. Weekday holidays remain UNKNOWN
+        # unless the store's coverage cursor has advanced across them.
+        required_through = signal_day - timedelta(days=1)
+        if covered < required_through:
+            gap = (required_through - covered).days
+            if gap > 2 or any(
+                (covered + timedelta(days=offset)).weekday() < 5
+                for offset in range(1, gap + 1)
+            ):
+                return None
+        return latest.isoformat()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _market_text(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        import math
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    color = "#B4232C" if number > 0 else "#16804A" if number < 0 else C_MUTED
+    return f"{number:+.2f}%", color
+
+
+def _market_value_cell(label, value, *, flex=1):
+    rendered = _market_text(value)
+    if rendered is None:
+        return None
+    value_text, color = rendered
+    return {
+        "type": "box", "layout": "horizontal", "flex": flex,
+        "justifyContent": "center", "alignItems": "center", "spacing": "xs",
+        "contents": [
+            {"type": "text", "text": label, "size": "xxs", "color": C_MUTED,
+             "wrap": False, "flex": 0},
+            {"type": "text", "text": value_text, "size": "xs", "color": color,
+             "weight": "bold", "wrap": False, "flex": 0},
+        ],
+    }
+
+
+def market_data_sections(event, db_path=None):
+    """Build compact optional chip/revenue sections from latest-only SQLite.
+
+    Chip rows are displayed only when they match the most recently completed
+    trading day available in the local TAIEX store. All reads are read-only.
+    """
     import re
     import sqlite3
     from datetime import date
@@ -142,7 +223,7 @@ def market_data_lines(event, db_path=None):
         as_of = date.fromisoformat(str(event.get("date") or "")[:10]).isoformat()
     except (TypeError, ValueError):
         return []
-    result = []
+    sections = []
     try:
         uri = path.resolve().as_uri() + "?mode=ro"
         with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
@@ -153,123 +234,170 @@ def market_data_lines(event, db_path=None):
                 ).fetchone()
             except sqlite3.Error:
                 row = None
-            if row:
+            expected_chip_day = _market_latest_completed_day(as_of)
+            if row and expected_chip_day:
                 try:
                     chip_day = date.fromisoformat(str(row[0])).isoformat()
                 except (TypeError, ValueError):
-                    chip_day = ""
-                if chip_day and chip_day <= as_of:
-                    labels = ("1日", "3日", "5日")
-                    values = [_market_display_value(value) for value in row[1:4]]
-                    present = [f"{label} {value}" for label, value in zip(labels, values)
-                               if value is not None]
-                    if present:
-                        result.append("籌碼集中度 " + chip_day + "｜" + "｜".join(present))
+                    chip_day = None
+                if chip_day == expected_chip_day:
+                    cells = [
+                        _market_value_cell(label, value)
+                        for label, value in zip(("1日", "3日", "5日"), row[1:4])
+                    ]
+                    cells = [cell for cell in cells if cell is not None]
+                    if cells:
+                        sections.append({
+                            "type": "box", "layout": "vertical", "spacing": "xs",
+                            "margin": "md", "backgroundColor": C_WHITE,
+                            "contents": [
+                                {"type": "box", "layout": "horizontal",
+                                 "justifyContent": "space-between", "alignItems": "center",
+                                 "contents": [
+                                     {"type": "text", "text": "籌碼集中度",
+                                      "size": "sm", "weight": "bold", "color": C_TEXT,
+                                      "flex": 1, "wrap": False},
+                                     {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d"),
+                                      "size": "xs", "color": C_MUTED, "align": "end",
+                                      "flex": 0, "wrap": False},
+                                 ]},
+                                {"type": "box", "layout": "horizontal", "spacing": "xs",
+                                 "contents": cells},
+                            ],
+                        })
 
             try:
                 row = conn.execute(
                     "SELECT revenue_period, yoy_pct, mom_pct, months_high, "
-                    "high_since_2013, first_observed_date, day_n, data_updated_date "
+                    "high_since_2013, first_observed_date, data_updated_date "
                     "FROM stock_month_revenue_latest WHERE stock_id=?", (stock_id,)
                 ).fetchone()
             except sqlite3.Error:
                 row = None
             if row:
-                period, yoy, mom, months_high, high_since, first_seen, day_n, updated = row
+                period, yoy, mom, months_high, high_since, first_seen, updated = row
                 try:
-                    updated_day = date.fromisoformat(str(updated)).isoformat()
-                    if updated_day > as_of:
-                        return result
+                    if date.fromisoformat(str(updated)).isoformat() > as_of:
+                        return sections
                 except (TypeError, ValueError):
-                    return result
-                if period is not None and re.fullmatch(r"\d{4}-\d{2}", str(period)):
+                    return sections
+                if not isinstance(period, str) or not re.fullmatch(r"\d{4}-\d{2}", period):
+                    period = None
+                if period:
                     try:
-                        year, month = (int(part) for part in str(period).split("-", 1))
-                        if not (2013 <= year and 1 <= month <= 12
-                                and year * 12 + month - 1 <=
-                                date.fromisoformat(as_of).year * 12 +
-                                date.fromisoformat(as_of).month - 1):
-                            raise ValueError
+                        year, month = (int(part) for part in period.split("-", 1))
+                        as_of_date = date.fromisoformat(as_of)
+                        if (year < 2013 or not 1 <= month <= 12
+                                or year * 12 + month - 1 >
+                                as_of_date.year * 12 + as_of_date.month - 1):
+                            period = None
                     except (TypeError, ValueError):
                         period = None
-                else:
-                    period = None
-                if first_seen is not None:
-                    try:
-                        first_seen = date.fromisoformat(str(first_seen)).isoformat()
-                        if first_seen > as_of:
-                            return result
-                    except (TypeError, ValueError):
-                        first_seen = None
-                        day_n = None
                 if period:
-                    parts = ["月營收 " + str(period)]
-                    yoy_text = _market_display_value(yoy)
-                    mom_text = _market_display_value(mom)
-                    if yoy_text is not None:
-                        parts.append("YoY " + yoy_text)
-                    if mom_text is not None:
-                        parts.append("MoM " + mom_text)
-                    result.append("｜".join(parts))
-                    extras = []
-                    if (isinstance(months_high, int) and not isinstance(months_high, bool)
-                            and months_high > 0):
-                        extras.append(f"🔥 {months_high}個月新高")
-                    if high_since in (0, 1):
-                        extras.append("2013年以來新高" if high_since == 1
-                                      else "2013年以來新高：否")
-                    if extras:
-                        result.append("｜".join(extras))
-                    if first_seen:
-                        date_text = first_seen
-                        if isinstance(day_n, int) and not isinstance(day_n, bool) and day_n > 0:
-                            result.append(f"首次取得 {date_text}｜Day {day_n}")
-                        else:
-                            result.append("首次取得 " + date_text)
+                    try:
+                        observed = date.fromisoformat(str(first_seen))
+                        if observed.isoformat() > as_of:
+                            observed = None
+                    except (TypeError, ValueError):
+                        observed = None
+                    header_contents = [
+                        {"type": "text", "text": f"{int(period[5:])}月營收",
+                         "size": "sm", "weight": "bold", "color": C_TEXT,
+                         "flex": 1, "wrap": False}
+                    ]
+                    if observed:
+                        header_contents.append({
+                            "type": "text", "text": observed.strftime("%m/%d") + " 取得",
+                            "size": "xs", "color": C_MUTED, "align": "end",
+                            "flex": 0, "wrap": False,
+                        })
+                    revenue_contents = [{
+                        "type": "box", "layout": "horizontal",
+                        "justifyContent": "space-between", "alignItems": "center",
+                        "contents": header_contents,
+                    }]
+                    high_labels = []
+                    if isinstance(months_high, int) and not isinstance(months_high, bool) and months_high > 0:
+                        high_labels.append(f"🔥 {months_high}個月新高")
+                    if high_since in (1, True):
+                        high_labels.append("2013年以來新高")
+                    if high_labels:
+                        revenue_contents.append({
+                            "type": "text", "text": "｜".join(high_labels),
+                            "size": "xs", "weight": "bold", "color": "#E67E22",
+                            "wrap": True, "margin": "xs",
+                        })
+                    metric_cells = [
+                        _market_value_cell("YoY", yoy),
+                        _market_value_cell("MoM", mom),
+                    ]
+                    metric_cells = [cell for cell in metric_cells if cell is not None]
+                    if metric_cells:
+                        revenue_contents.append({
+                            "type": "box", "layout": "horizontal", "spacing": "sm",
+                            "margin": "xs", "contents": metric_cells,
+                        })
+                    sections.append({
+                        "type": "box", "layout": "vertical", "spacing": "xs",
+                        "margin": "md", "backgroundColor": C_WHITE,
+                        "contents": revenue_contents,
+                    })
     except (OSError, sqlite3.Error, ValueError):
-        return result
+        return sections
+    return sections
+
+
+def market_data_lines(event, db_path=None):
+    """Compatibility helper returning display text; never exposes Day N."""
+    result = []
+    for section in market_data_sections(event, db_path):
+        def visit(node):
+            if isinstance(node, dict):
+                if node.get("type") == "text":
+                    result.append(node["text"])
+                for key, value in node.items():
+                    if key != "text":
+                        visit(value)
+            elif isinstance(node, list):
+                for value in node:
+                    visit(value)
+        visit(section)
     return result
 
 
 def add_market_data_to_flex(flex, event, db_path=None):
-    """Append available latest data immediately before the existing buy action."""
-    lines = market_data_lines(event, db_path)
-    if not lines:
+    """Insert optional white, readable data panels before the existing buy action."""
+    sections = market_data_sections(event, db_path)
+    if not sections:
         return flex
 
-    def contains_buy_action(node):
-        if isinstance(node, dict):
-            if node.get("type") == "text" and "立即買進" in str(node.get("text", "")):
-                return True
-            return any(contains_buy_action(value) for key, value in node.items()
-                       if key != "text")
-        if isinstance(node, list):
-            return any(contains_buy_action(value) for value in node)
-        return False
-
     panel = {
-        "type": "box", "layout": "vertical", "spacing": "xs", "margin": "lg",
+        "type": "box", "layout": "vertical", "spacing": "xs", "margin": "md",
         "contents": [
             {"type": "separator", "color": C_BORDER, "margin": "sm"},
-            *[{"type": "text", "text": line, "size": "xs", "color": C_MUTED,
-               "wrap": True, "margin": "xs"} for line in lines],
+            *sections,
         ],
     }
 
-    def insert(contents):
-        if not isinstance(contents, list):
+    def is_buy_action_box(node):
+        if not isinstance(node, dict) or node.get("type") != "box":
             return False
-        for index, child in enumerate(contents):
-            if (isinstance(child, dict) and child.get("type") == "box"
-                    and contains_buy_action(child)):
-                contents.insert(index, panel)
-                return True
-            if isinstance(child, dict):
-                for key, value in child.items():
-                    if key != "text" and insert(value):
-                        return True
-            elif isinstance(child, list) and insert(child):
-                return True
+        return any(
+            isinstance(child, dict) and child.get("type") == "text"
+            and "立即買進" in str(child.get("text", ""))
+            for child in node.get("contents", [])
+        )
+
+    def insert(node):
+        if isinstance(node, list):
+            for index, child in enumerate(node):
+                if is_buy_action_box(child):
+                    node.insert(index, panel)
+                    return True
+                if insert(child):
+                    return True
+        elif isinstance(node, dict):
+            return insert(node.get("contents"))
         return False
 
     if not insert(flex.get("contents", {}).get("body", {}).get("contents")):
