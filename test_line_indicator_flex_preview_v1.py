@@ -57,7 +57,7 @@ class PreviewTests(unittest.TestCase):
                     "OSC" in str(node.get("text", ""))
                     for node in _all_nodes(new_body)))
                 self.assertTrue(any(
-                    "強勢買進" in str(node.get("text", ""))
+                    "強勢辨識" in str(node.get("text", ""))
                     for node in _all_nodes(new_body)))
 
     def test_four_core_splits_at_statistics_section(self):
@@ -80,7 +80,7 @@ class PreviewTests(unittest.TestCase):
             node.get("type") == "box" and any(
                 child.get("type") == "box"
                 and child.get("contents")
-                and child["contents"][0].get("text") == "目標漲幅"
+                and child["contents"][0].get("text") == "統計基準"
                 for child in node.get("contents", []))
             for node in bottom["contents"]))
 

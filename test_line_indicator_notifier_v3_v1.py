@@ -110,8 +110,8 @@ class NotifierV3Tests(unittest.TestCase):
             self.assertIn("週KD",out)
             self.assertIn("黃金交叉 Day2",out)
             self.assertIn("20MA",out)
-            self.assertIn("強勢買進訊號",out)
-            self.assertIn("立即買進",out)
+            self.assertIn("強勢辨識訊號",out)
+            self.assertIn("量化趨勢辨識",out)
             self.assertIn("DRY RUN PASS",out)
             self.assertNotIn("line_sent",path.read_text(encoding="utf-8"))
     def test_production_runner_targets_notifier_v3(self):

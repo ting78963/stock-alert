@@ -205,7 +205,7 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
             "contents": {"type": "bubble", "size": "kilo", "header": header,
                          "body": {"type": "box", "layout": "vertical", "spacing": "sm",
                                   "paddingAll": "16px", "backgroundColor": "#FFFFFF",
-                                  "contents": body}}
+                                  "contents": body}}}
 
 
 def _reason_code(exc: Exception) -> str:

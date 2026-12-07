@@ -49,7 +49,7 @@ class VcpFlexTests(unittest.TestCase):
         before = copy.deepcopy(build_flex(e))
         build_vcp_flex(self.e)
         self.assertEqual(before, build_flex(e))
-        self.assertIn("立即買進", str(before))
+        self.assertIn("量化趨勢辨識", str(before))
 
     def test_below_pivot_not_called_breakout(self):
         self.e["price"] = 76.5
