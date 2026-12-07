@@ -271,9 +271,9 @@ class MaintenanceFlexTests(TestCase):
         self.assertEqual(card["contents"]["header"]["backgroundColor"], "#193B63")
         self.assertEqual(card["contents"]["body"]["backgroundColor"], "#FFFFFF")
         for expected in ("籌碼與基本面資料維護", "2026-12-04", "21:08",
-                         "目標檔數", "有效資料", "缺少資料", "99.2%",
-                         "2026-10 1,444檔", "今日新增月份：25 檔",
-                         "資料維護完成・含部分缺值"):
+                         "目標股票", "有效資料", "缺值股票", "99.17%",
+                         "10月營收", "1,444 檔", "今日新增月份", "25 檔",
+                         "✓ 資料維護完成", "部分股票缺值・不影響原有辨識流程"):
             self.assertTrue(any(expected in value for value in texts), expected)
         bubble_bytes = len(json.dumps(
             card["contents"], ensure_ascii=False, separators=(",", ":")
@@ -287,7 +287,8 @@ class MaintenanceFlexTests(TestCase):
              "new_period_count": 0}, completed_at="21:01", target_count=10,
         )
         self.assertIn("休市・無須更新", "\n".join(_texts(card)))
-        self.assertIn("2026-10 10檔", "\n".join(_texts(card)))
+        self.assertIn("10月營收", _texts(card))
+        self.assertIn("10 檔", _texts(card))
 
     def test_failed_module_shows_safe_reason_and_old_date(self):
         card = build_maintenance_flex(
