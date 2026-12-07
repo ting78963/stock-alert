@@ -10,11 +10,11 @@ Dynamic:
 - signal_class
 - recognition_time
 
-Locked card copy/statistics:
-P1 | 當沖首選 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 當沖 +1% 勝率 66.8%
-A  | 穩定延伸 | +10% | 約4日 | 7日內 | 約+17%
-B  | 高延伸   | +15% | 約4日 | 8日內 | 約+23%
-C  | 高爆發・高回吐 | +20% | 約5日 | 10日內 | 約+21%
+Locked card statistics (presentation labels only):
+P1 | 日內動能型 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 當沖歷史統計 +1%｜66.8%
+A  | 穩定延伸型 | +10% | 約4日 | 7日內 | 約+17%
+B  | 動能延伸型 | +15% | 約4日 | 8日內 | 約+23%
+C  | 爆發波動型 | +20% | 約5日 | 10日內 | 約+21%
 
 Default = DRY RUN. Use --send only after preview is confirmed.
 """
@@ -33,10 +33,10 @@ C_GOLD = "#D9A400"
 C_WHITE = "#FFFFFF"
 
 CARD = {
-    "P1": {"title":"當沖首選","desc":"當沖優勢明顯，未達標仍具後續延伸性。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖 +1% 勝率 66.8%"},
-    "A": {"title":"穩定延伸","desc":"走勢相對穩定，具延伸性，適合中短期持有。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
-    "B": {"title":"高延伸","desc":"具較強延伸動能，趨勢持續性佳。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
-    "C": {"title":"高爆發・高回吐","desc":"前段爆發力強，但獲利回吐也相對較大，適合積極操作。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
+    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本亦呈現後續延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖歷史統計 +1%｜66.8%"},
+    "A": {"title":"穩定延伸型","desc":"歷史樣本呈現相對穩定的量價結構與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
+    "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強的量價動能與較大的價格延伸幅度。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
+    "C": {"title":"爆發波動型","desc":"歷史樣本呈現前段動能集中，伴隨較大的價格波動與回撤。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
 }
 def stop(msg):
     print("\n"+"="*110); print("NOTIFIER AUDIT FAILED -> STOP -> NO LINE SEND"); print("="*110); print(msg); raise SystemExit(2)
@@ -74,7 +74,7 @@ def stat_cell(label,value,flex=1):
 def build_flex(e):
     cls=e["signal_class"];spec=CARD[cls];name,sid=stock_display(e);recog=str(e["recognition_time"])[:5]
     contents=[
-      {"type":"box","layout":"horizontal","alignItems":"center","contents":[{"type":"text","text":"↗","size":"lg","color":C_RED,"weight":"bold","flex":0},{"type":"text","text":"BUY SIGNAL","size":"xs","color":C_RED,"weight":"bold","margin":"sm","flex":0},{"type":"separator","margin":"md","color":C_BORDER},{"type":"text","text":"趨勢確認","size":"xs","color":C_MUTED,"margin":"md","flex":0}]},
+      {"type":"box","layout":"horizontal","alignItems":"center","contents":[{"type":"text","text":"↗","size":"lg","color":C_RED,"weight":"bold","flex":0},{"type":"text","text":"TREND SIGNAL","size":"xs","color":C_RED,"weight":"bold","margin":"sm","flex":0},{"type":"separator","margin":"md","color":C_BORDER},{"type":"text","text":"趨勢辨識","size":"xs","color":C_MUTED,"margin":"md","flex":0}]},
       {"type":"text","text":name,"size":"xxl","weight":"bold","color":C_TEXT,"margin":"xl"},{"type":"text","text":sid,"size":"sm","color":C_MUTED,"margin":"xs"},
       {"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[{"type":"text","text":cls,"size":"xl","weight":"bold","color":C_RED,"flex":0},{"type":"separator","margin":"md","color":C_RED},{"type":"text","text":spec["title"],"size":"md","weight":"bold","color":C_RED,"margin":"md","flex":0}]}
     ]
@@ -83,12 +83,14 @@ def build_flex(e):
     if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
     contents += [
       {"type":"text","text":spec["desc"],"size":"sm","color":"#676C75","wrap":True,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("目標漲幅",spec["target"],5),stat_cell("常見達標",spec["common"],5),stat_cell("多數達標",spec["majority"],5),stat_cell("15日最大延伸",spec["extension"],7)]},
-      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"▲   立即買進","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
-      {"type":"text","text":f"◷  趨勢已成立  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・僅供參考","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"Trade Smart | Your Edge","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
+      {"type":"text","text":"歷史回測區間｜同類型歷史樣本統計・非個股預測","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
+      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("達標中位日數",spec["common"],5),stat_cell("達標日數P75",spec["majority"],5),stat_cell("15日平均延伸",spec["extension"],7)]},
+      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"量化趨勢辨識","size":"md","weight":"bold","color":C_WHITE,"align":"center"},
+      {"type":"text","text":"QUANT TREND DETECTION","size":"xxs","weight":"regular","color":"#F4D69B","align":"center","margin":"xs","wrap":False}]},
+      {"type":"text","text":f"◷  辨識時間  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
+      {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・非交易建議","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"歷史統計不代表未來表現","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
     ]
-    return {"type":"flex","altText":f"BUY SIGNAL｜{name} {sid}｜{cls} {spec['title']}｜立即買進"[:400],"contents":{"type":"bubble","size":"mega","body":{"type":"box","layout":"vertical","paddingAll":"xl","contents":contents}}}
+    return {"type":"flex","altText":f"TREND SIGNAL｜{name} {sid}｜{cls} {spec['title']}｜量化趨勢辨識"[:400],"contents":{"type":"bubble","size":"mega","body":{"type":"box","layout":"vertical","paddingAll":"xl","contents":contents}}}
 def retry_key(e):
     # Stable signal identity: late discovery/replay must not create a new LINE retry key.
     raw=f"{e['date']}|{e['stock_id']}|{e['signal_class']}|{e['recognition_time']}"
@@ -169,7 +171,7 @@ def _market_latest_completed_day(as_of_day):
         return None
 
 
-def _market_text(value):
+def _market_text(value, *, six_advantage=False):
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -179,33 +181,33 @@ def _market_text(value):
         return None
     if not math.isfinite(number):
         return None
-    color = "#B4232C" if number > 0 else "#16804A" if number < 0 else C_MUTED
+    if six_advantage:
+        color = "#FFFFFF"
+    else:
+        color = "#B4232C" if number > 0 else "#16804A" if number < 0 else C_MUTED
     return f"{number:+.2f}%", color
 
 
-def _market_value_cell(label, value, *, flex=1):
-    rendered = _market_text(value)
+def _market_value_cell(label, value, *, flex=1, six_advantage=False):
+    rendered = _market_text(value, six_advantage=six_advantage)
     if rendered is None:
         return None
     value_text, color = rendered
+    label_color = "#DDB3BB" if six_advantage else C_MUTED
     return {
         "type": "box", "layout": "horizontal", "flex": flex,
         "justifyContent": "center", "alignItems": "center", "spacing": "xs",
         "contents": [
-            {"type": "text", "text": label, "size": "xxs", "color": C_MUTED,
-             "wrap": False, "flex": 0},
+            {"type": "text", "text": label, "size": "xxs", "color": label_color,
+             "weight": "regular", "wrap": False, "flex": 0},
             {"type": "text", "text": value_text, "size": "xs", "color": color,
-             "weight": "bold", "wrap": False, "flex": 0},
+             "weight": "regular", "wrap": False, "flex": 0},
         ],
     }
 
 
-def market_data_sections(event, db_path=None):
-    """Build compact optional chip/revenue sections from latest-only SQLite.
-
-    Chip rows are displayed only when they match the most recently completed
-    trading day available in the local TAIEX store. All reads are read-only.
-    """
+def market_data_sections(event, db_path=None, *, six_advantage=False):
+    """Build compact optional chip/revenue sections from latest-only SQLite."""
     import re
     import sqlite3
     from datetime import date
@@ -224,6 +226,8 @@ def market_data_sections(event, db_path=None):
     except (TypeError, ValueError):
         return []
     sections = []
+    title_color = "#FFFFFF" if six_advantage else "#555B63"
+    aux_color = "#DDB3BB" if six_advantage else C_MUTED
     try:
         uri = path.resolve().as_uri() + "?mode=ro"
         with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
@@ -242,23 +246,23 @@ def market_data_sections(event, db_path=None):
                     chip_day = None
                 if chip_day == expected_chip_day:
                     cells = [
-                        _market_value_cell(label, value)
+                        _market_value_cell(label, value, six_advantage=six_advantage)
                         for label, value in zip(("1日", "3日", "5日"), row[1:4])
                     ]
                     cells = [cell for cell in cells if cell is not None]
                     if cells:
                         sections.append({
                             "type": "box", "layout": "vertical", "spacing": "xs",
-                            "margin": "md", "backgroundColor": C_WHITE,
+                            "margin": "sm",
                             "contents": [
                                 {"type": "box", "layout": "horizontal",
                                  "justifyContent": "space-between", "alignItems": "center",
                                  "contents": [
                                      {"type": "text", "text": "籌碼集中度",
-                                      "size": "sm", "weight": "bold", "color": C_TEXT,
+                                      "size": "sm", "weight": "regular", "color": title_color,
                                       "flex": 1, "wrap": False},
                                      {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d"),
-                                      "size": "xs", "color": C_MUTED, "align": "end",
+                                      "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
                                       "flex": 0, "wrap": False},
                                  ]},
                                 {"type": "box", "layout": "horizontal", "spacing": "xs",
@@ -302,13 +306,13 @@ def market_data_sections(event, db_path=None):
                         observed = None
                     header_contents = [
                         {"type": "text", "text": f"{int(period[5:])}月營收",
-                         "size": "sm", "weight": "bold", "color": C_TEXT,
+                         "size": "sm", "weight": "regular", "color": title_color,
                          "flex": 1, "wrap": False}
                     ]
                     if observed:
                         header_contents.append({
                             "type": "text", "text": observed.strftime("%m/%d") + " 取得",
-                            "size": "xs", "color": C_MUTED, "align": "end",
+                            "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
                             "flex": 0, "wrap": False,
                         })
                     revenue_contents = [{
@@ -324,12 +328,13 @@ def market_data_sections(event, db_path=None):
                     if high_labels:
                         revenue_contents.append({
                             "type": "text", "text": "｜".join(high_labels),
-                            "size": "xs", "weight": "bold", "color": "#E67E22",
+                            "size": "xs", "weight": "regular",
+                            "color": "#FFE1B3" if six_advantage else "#D68A39",
                             "wrap": True, "margin": "xs",
                         })
                     metric_cells = [
-                        _market_value_cell("YoY", yoy),
-                        _market_value_cell("MoM", mom),
+                        _market_value_cell("YoY", yoy, six_advantage=six_advantage),
+                        _market_value_cell("MoM", mom, six_advantage=six_advantage),
                     ]
                     metric_cells = [cell for cell in metric_cells if cell is not None]
                     if metric_cells:
@@ -339,8 +344,7 @@ def market_data_sections(event, db_path=None):
                         })
                     sections.append({
                         "type": "box", "layout": "vertical", "spacing": "xs",
-                        "margin": "md", "backgroundColor": C_WHITE,
-                        "contents": revenue_contents,
+                        "margin": "sm", "contents": revenue_contents,
                     })
     except (OSError, sqlite3.Error, ValueError):
         return sections
@@ -366,25 +370,19 @@ def market_data_lines(event, db_path=None):
 
 
 def add_market_data_to_flex(flex, event, db_path=None):
-    """Insert optional white, readable data panels before the existing buy action."""
-    sections = market_data_sections(event, db_path)
+    """Insert optional chip/revenue rows before the existing trend action."""
+    is_six = flex.get("contents", {}).get("body", {}).get("backgroundColor") == "#801B2B"
+    sections = market_data_sections(event, db_path, six_advantage=is_six)
     if not sections:
         return flex
 
-    panel = {
-        "type": "box", "layout": "vertical", "spacing": "xs", "margin": "md",
-        "contents": [
-            {"type": "separator", "color": C_BORDER, "margin": "sm"},
-            *sections,
-        ],
-    }
 
     def is_buy_action_box(node):
         if not isinstance(node, dict) or node.get("type") != "box":
             return False
         return any(
             isinstance(child, dict) and child.get("type") == "text"
-            and "立即買進" in str(child.get("text", ""))
+            and "量化趨勢辨識" in str(child.get("text", ""))
             for child in node.get("contents", [])
         )
 
@@ -392,7 +390,11 @@ def add_market_data_to_flex(flex, event, db_path=None):
         if isinstance(node, list):
             for index, child in enumerate(node):
                 if is_buy_action_box(child):
-                    node.insert(index, panel)
+                    additions = []
+                    if is_six:
+                        additions.append({"type": "separator", "color": "#A95561", "margin": "sm"})
+                    additions.extend(sections)
+                    node[index:index] = additions
                     return True
                 if insert(child):
                     return True

@@ -73,13 +73,13 @@ def load_event(path):
 def render(e):
     late="是" if e["late_discovery"] else "否"
     if e.get("execution_time") and e.get("execution_open") is not None:
-        ex=f"\n買進：{e['execution_time']} OPEN {float(e['execution_open']):g}"
-    else:ex="\n執行：等待 live_known_time 後第一個完成分鐘 OPEN"
+        ex=f"\n時間參考：{e['execution_time']} OPEN {float(e['execution_open']):g}"
+    else:ex="\n後續資料基準：live_known_time 後第一個完成分鐘 OPEN"
     if e["signal_class"]=="P1":
         return (
-            f"【趨勢買進訊號｜P1】\n"
+            f"【趨勢辨識訊號｜P1】\n"
             f"{e['stock_id']}｜{e['date']}\n"
-            f"實戰可知時間：{e['live_known_time']}\n"
+            f"資料可知時間：{e['live_known_time']}\n"
             f"Frontier辨識：{e['recognition_time']}\n"
             f"A1：{e['a1_time']}\n"
             f"P1 Body：{e['p1_time']}\n"
@@ -87,9 +87,9 @@ def render(e):
             f"晚發現重建：{late}{ex}"
         )
     return (
-        f"【趨勢買進訊號｜{e['signal_class']}】\n"
+        f"【趨勢辨識訊號｜{e['signal_class']}】\n"
         f"{e['stock_id']}｜{e['date']}\n"
-        f"實戰可知時間：{e['live_known_time']}\n"
+        f"資料可知時間：{e['live_known_time']}\n"
         f"趨勢辨識時間：{e['recognition_time']}\n"
         f"A2：{e['a2_end']}\n"
         f"A2 VR：{float(e['a2_vr']):.4f}\n"

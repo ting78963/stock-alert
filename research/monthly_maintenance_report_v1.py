@@ -54,18 +54,22 @@ def _load(path: Path, day: str) -> dict:
 
 
 def _count_row(target: int, valid: int) -> dict:
-    def cell(label, value):
-        rendered = "—" if target <= 0 else f"{value:,}"
+    missing = max(target - valid, 0)
+    def cell(label, value, color="#243D56"):
         return {"type": "box", "layout": "vertical", "flex": 1,
-                "alignItems": "center", "contents": [
-                    {"type": "text", "text": label, "size": "xxs", "color": "#737F8D"},
-                    {"type": "text", "text": rendered, "size": "md",
-                     "weight": "bold", "color": "#243D56"},
+                "alignItems": "center", "spacing": "xs", "contents": [
+                    {"type": "text", "text": label, "size": "xxs", "color": "#737F8D",
+                     "wrap": False, "align": "center"},
+                    {"type": "text", "text": f"{value:,}" if target > 0 else "—",
+                     "size": "md", "weight": "bold", "color": color,
+                     "wrap": False, "align": "center"},
                 ]}
-    return {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [
-        cell("目標檔數", target), cell("有效資料", valid),
-        cell("缺少資料", max(target - valid, 0)),
-    ]}
+    return {"type": "box", "layout": "horizontal", "spacing": "sm",
+            "alignItems": "center", "contents": [
+                cell("目標股票", target),
+                cell("有效資料", valid),
+                cell("缺值股票", missing, "#C48230"),
+            ]}
 
 
 def _safe_reason(value: object) -> str:
@@ -95,7 +99,6 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     revenue_summary = revenue_summary or {}
     coverage = chip_summary.get("f10_coverage") or {}
     chip_total = int(coverage.get("symbols") or target_count or 0)
-    field_valid = coverage.get("valid") or {}
     chip_complete = int(coverage.get("complete") or 0)
     chip_missing = max(chip_total - chip_complete, 0)
     chip_trade_date = chip_summary.get("trade_date") or "—"
@@ -107,49 +110,67 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     new_periods = int(revenue_summary.get("new_period_count") or 0)
 
     if chip_status == "休市・無須更新":
-        chip_display = chip_status
-    elif chip_status == "已更新" and chip_missing:
-        chip_display = "已更新・部分缺值"
+        chip_display, chip_color = chip_status, "#737F8D"
+    elif chip_status in {"已更新", "已更新・部分缺值"}:
+        chip_display, chip_color = "✓ 已更新", "#16804A"
     else:
-        chip_display = chip_status
-    if revenue_status == "已更新" and revenue_missing:
-        revenue_display = "已更新・部分缺值"
+        chip_display, chip_color = "! " + chip_status, "#C48230"
+    if revenue_status in {"已更新", "已更新・部分缺值"}:
+        revenue_display, revenue_color = "✓ 已更新", "#16804A"
     else:
-        revenue_display = revenue_status
+        revenue_display, revenue_color = "! " + revenue_status, "#C48230"
 
-    def text(value, size="sm", color="#34475B", weight="regular"):
+    def text(value, size="sm", color="#34475B", weight="regular", *, wrap=True):
         return {"type": "text", "text": str(value), "size": size,
-                "color": color, "weight": weight, "wrap": True}
+                "color": color, "weight": weight, "wrap": wrap}
+
+    def status_row(label, value, color):
+        return {"type": "box", "layout": "horizontal", "spacing": "sm",
+                "alignItems": "center", "contents": [
+                    text(label, "md", "#243D56", "bold", wrap=False),
+                    text(value, "xs", color, "bold", wrap=False),
+                ]}
+
+    def pair_row(label, value, color="#34475B"):
+        return {"type": "box", "layout": "horizontal", "justifyContent": "space-between",
+                "alignItems": "center", "contents": [
+                    text(label, "xs", "#737F8D", wrap=False),
+                    text(value, "xs", color, "bold", wrap=False),
+                ]}
 
     header = {"type": "box", "layout": "vertical", "backgroundColor": "#193B63",
               "paddingAll": "16px", "contents": [
-                  text("籌碼與基本面資料維護", "lg", "#FFFFFF", "bold"),
+                  text("籌碼與基本面資料維護", "lg", "#FFFFFF", "bold", wrap=False),
                   {"type": "box", "layout": "horizontal",
-                   "justifyContent": "space-between", "contents": [
-                       text(day, "xs", "#D5E2F0"),
-                       text(completed_at, "xs", "#FFFFFF", "bold"),
+                   "justifyContent": "space-between", "alignItems": "center",
+                   "contents": [
+                       text(day, "xs", "#D5E2F0", wrap=False),
+                       text(completed_at, "xs", "#FFFFFF", "bold", wrap=False),
                    ]},
               ]}
-    body = [
-        text("籌碼集中度（SnowyOwl）", "md", "#243D56", "bold"),
-        text(f"狀態：{chip_display}｜資料交易日：{chip_trade_date}"),
-        _count_row(chip_total, chip_complete),
-        text("1／3／5日完整覆蓋率", "xs", "#737F8D"),
-        text("／".join(
-            f"{int(field_valid.get(key, 0)) / chip_total * 100:.1f}%"
-            if chip_total else "—"
-            for key in ("concentration_1d", "concentration_3d", "concentration_5d")
-        ), "sm", "#243D56", "bold"),
-        {"type": "separator", "margin": "md"},
-        text("月營收（MOPS 官方開放資料）", "md", "#243D56", "bold"),
-        text(f"狀態：{revenue_display}"),
-        _count_row(revenue_total, revenue_valid),
-        text("營收月份分布：" + ("、".join(
-            f"{period} {int(count):,}檔"
-            for period, count in sorted(period_counts.items())
-        ) if period_counts else "—")),
-        text(f"今日新增月份：{new_periods:,} 檔"),
-    ]
+
+    body = [status_row("籌碼集中度", chip_display, chip_color)]
+    body.append(pair_row("資料交易日", chip_trade_date))
+    body.append(_count_row(chip_total, chip_complete))
+    coverage_pct = (chip_complete / chip_total * 100.0) if chip_total else None
+    body.append(pair_row("完整覆蓋率",
+                         f"{coverage_pct:.2f}%" if coverage_pct is not None else "—",
+                         "#243D56"))
+    body.append({"type": "separator", "margin": "md", "color": "#D8DDE3"})
+
+    body.append(status_row("月營收", revenue_display, revenue_color))
+    body.append(text("資料來源：MOPS 官方開放資料", "xxs", "#737F8D", wrap=False))
+    body.append(_count_row(revenue_total, revenue_valid))
+    for period, count in sorted(period_counts.items()):
+        try:
+            year, month = (int(part) for part in str(period).split("-", 1))
+            if year < 2013 or not 1 <= month <= 12:
+                continue
+        except (TypeError, ValueError):
+            continue
+        body.append(pair_row(f"{month}月營收", f"{int(count):,} 檔"))
+    body.append(pair_row("今日新增月份", f"{new_periods:,} 檔", "#B4232C"))
+
     failure_rows = []
     for label, status, error, last_date, retained in (
         ("籌碼集中度", chip_status, chip_error, chip_last_valid_date, chip_old_data_retained),
@@ -159,24 +180,33 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
             failure_rows.append(text(
                 f"{label}異常：{_safe_reason(error)}｜上次有效資料：{last_date or '—'}"
                 f"｜保留舊資料：{'是' if retained else '否（無既有資料）'}",
-                "xs", "#9B2736",
+                "xxs", "#C48230", wrap=True,
             ))
     if failure_rows:
-        body.extend([{"type": "separator", "margin": "md"}, *failure_rows])
-    terminal_ok = chip_status in {"已更新", "休市・無須更新"} and revenue_status == "已更新"
+        body.extend([{"type": "separator", "margin": "sm", "color": "#E3C78F"}, *failure_rows])
+
+    terminal_ok = chip_status in {"已更新", "已更新・部分缺值", "休市・無須更新"} and revenue_status in {"已更新", "已更新・部分缺值"}
     has_partial = chip_missing > 0 or revenue_missing > 0
-    footer = ("資料維護完成・含部分缺值" if terminal_ok and has_partial else
-              "資料維護完成" if terminal_ok else
-              "資料維護部分失敗・舊資料已保留")
-    body.extend([
-        {"type": "separator", "margin": "md"},
-        text(footer, "sm", "#243D56" if terminal_ok else "#9B2736", "bold"),
-    ])
+    if terminal_ok:
+        footer = text("✓ 資料維護完成", "sm", "#16804A", "bold", wrap=False)
+        note = text(
+            "部分股票缺值・不影響原有辨識流程" if has_partial
+            else "更新結果已保存・不影響原有辨識流程",
+            "xxs", "#737F8D", wrap=True,
+        )
+    else:
+        footer = text("! 部分更新失敗・不影響原有辨識流程",
+                      "sm", "#C48230", "bold", wrap=True)
+        note = text("失敗模組已隔離；舊資料狀態見上方說明",
+                    "xxs", "#737F8D", wrap=True)
+    body.extend([{"type": "separator", "margin": "sm", "color": "#D8DDE3"},
+                 footer, note])
     return {"type": "flex", "altText": f"{day} 籌碼與基本面資料維護",
             "contents": {"type": "bubble", "size": "kilo", "header": header,
-                         "body": {"type": "box", "layout": "vertical", "spacing": "md",
+                         "body": {"type": "box", "layout": "vertical", "spacing": "sm",
                                   "paddingAll": "16px", "backgroundColor": "#FFFFFF",
-                                  "contents": body}}}
+                                  "contents": body}}
+
 
 def _reason_code(exc: Exception) -> str:
     name = type(exc).__name__

@@ -40,7 +40,7 @@ def advantage_lines(indicators):
     if not isinstance(indicators,dict):return []
     lines=[]
     if indicators.get("strong_buy") is True:
-        lines.append(_text("🔥 強勢買進訊號 🔥"))
+        lines.append(_text("🔥 強勢辨識訊號 🔥"))
     quality=indicators.get("quality")
     if isinstance(quality,dict) and quality.get("status")=="EVALUATED":
         hint=quality.get("hint")
@@ -105,7 +105,7 @@ def _split_core_card(flex):
     stats_index=next((i for i,node in enumerate(contents)
                       if node.get("type")=="box" and node.get("layout")=="horizontal"
                       and any(child.get("type")=="box" and child.get("contents")
-                              and child["contents"][0].get("text")=="目標漲幅"
+                              and child["contents"][0].get("text")=="統計基準"
                               for child in node.get("contents",[]))),None)
     if stats_index is None:raise ValueError("existing statistics section not found")
     upper,lower=contents[:stats_index],contents[stats_index:]

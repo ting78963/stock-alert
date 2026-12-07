@@ -213,7 +213,7 @@ class MarketFlexTests(TestCase):
                 final = add_market_data_to_flex(styled, _event(), self.db)
             texts = _texts(final)
             self.assertLess(texts.index("20MA✦ 今日站上"), texts.index("籌碼集中度"))
-            self.assertLess(texts.index("12/04"), texts.index("▲   立即買進"))
+            self.assertLess(texts.index("12/04"), texts.index("量化趨勢辨識"))
             bubble_bytes = len(json.dumps(
                 final["contents"], ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8"))
@@ -224,7 +224,10 @@ class MarketFlexTests(TestCase):
                 if node.get("type") == "box" and node.get("backgroundColor") == "#FFFFFF"
                 and "籌碼集中度" in _texts(node)
             ]
-            self.assertTrue(white_panels)
+            if hint != "core":
+                self.assertFalse(white_panels)
+            else:
+                self.assertTrue(white_panels)  # existing split-card lower half stays white
             if hint == "six_advantage":
                 self.assertEqual(final["contents"]["body"]["backgroundColor"], "#801B2B")
 
