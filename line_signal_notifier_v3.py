@@ -108,6 +108,175 @@ def send(e,flex):
     except Exception as ex:stop(f"LINE request failed: {ex!r}")
     if status!=200:stop(f"Unexpected LINE status {status}: {payload[:500]}")
     return status
+
+def _market_display_value(value):
+    """Return a finite percentage string; NULL/invalid values stay absent."""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return f"{number:+.2f}%"
+
+
+def market_data_lines(event, db_path=None):
+    """Read optional latest-only chip/revenue rows without network or writes."""
+    import re
+    import sqlite3
+    from datetime import date
+    if db_path is None:
+        db_path = os.environ.get(
+            "SHARED_HISTORY_DB",
+            "/var/data/stock-alert/shared_history_stage_v1.sqlite3")
+    path = Path(db_path)
+    if not path.is_file():
+        return []
+    stock_id = str(event.get("stock_id") or "").strip()
+    if stock_id.isdigit():
+        stock_id = stock_id.zfill(4)
+    try:
+        as_of = date.fromisoformat(str(event.get("date") or "")[:10]).isoformat()
+    except (TypeError, ValueError):
+        return []
+    result = []
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
+            try:
+                row = conn.execute(
+                    "SELECT trade_date, concentration_1d, concentration_3d, concentration_5d "
+                    "FROM chip_concentration_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            if row:
+                try:
+                    chip_day = date.fromisoformat(str(row[0])).isoformat()
+                except (TypeError, ValueError):
+                    chip_day = ""
+                if chip_day and chip_day <= as_of:
+                    labels = ("1日", "3日", "5日")
+                    values = [_market_display_value(value) for value in row[1:4]]
+                    present = [f"{label} {value}" for label, value in zip(labels, values)
+                               if value is not None]
+                    if present:
+                        result.append("籌碼集中度 " + chip_day + "｜" + "｜".join(present))
+
+            try:
+                row = conn.execute(
+                    "SELECT revenue_period, yoy_pct, mom_pct, months_high, "
+                    "high_since_2013, first_observed_date, day_n, data_updated_date "
+                    "FROM stock_month_revenue_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            if row:
+                period, yoy, mom, months_high, high_since, first_seen, day_n, updated = row
+                try:
+                    updated_day = date.fromisoformat(str(updated)).isoformat()
+                    if updated_day > as_of:
+                        return result
+                except (TypeError, ValueError):
+                    return result
+                if period is not None and re.fullmatch(r"\d{4}-\d{2}", str(period)):
+                    try:
+                        year, month = (int(part) for part in str(period).split("-", 1))
+                        if not (2013 <= year and 1 <= month <= 12
+                                and year * 12 + month - 1 <=
+                                date.fromisoformat(as_of).year * 12 +
+                                date.fromisoformat(as_of).month - 1):
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        period = None
+                else:
+                    period = None
+                if first_seen is not None:
+                    try:
+                        first_seen = date.fromisoformat(str(first_seen)).isoformat()
+                        if first_seen > as_of:
+                            return result
+                    except (TypeError, ValueError):
+                        first_seen = None
+                        day_n = None
+                if period:
+                    parts = ["月營收 " + str(period)]
+                    yoy_text = _market_display_value(yoy)
+                    mom_text = _market_display_value(mom)
+                    if yoy_text is not None:
+                        parts.append("YoY " + yoy_text)
+                    if mom_text is not None:
+                        parts.append("MoM " + mom_text)
+                    result.append("｜".join(parts))
+                    extras = []
+                    if (isinstance(months_high, int) and not isinstance(months_high, bool)
+                            and months_high > 0):
+                        extras.append(f"🔥 {months_high}個月新高")
+                    if high_since in (0, 1):
+                        extras.append("2013年以來新高" if high_since == 1
+                                      else "2013年以來新高：否")
+                    if extras:
+                        result.append("｜".join(extras))
+                    if first_seen:
+                        date_text = first_seen
+                        if isinstance(day_n, int) and not isinstance(day_n, bool) and day_n > 0:
+                            result.append(f"首次取得 {date_text}｜Day {day_n}")
+                        else:
+                            result.append("首次取得 " + date_text)
+    except (OSError, sqlite3.Error, ValueError):
+        return result
+    return result
+
+
+def add_market_data_to_flex(flex, event, db_path=None):
+    """Append available latest data immediately before the existing buy action."""
+    lines = market_data_lines(event, db_path)
+    if not lines:
+        return flex
+
+    def contains_buy_action(node):
+        if isinstance(node, dict):
+            if node.get("type") == "text" and "立即買進" in str(node.get("text", "")):
+                return True
+            return any(contains_buy_action(value) for key, value in node.items()
+                       if key != "text")
+        if isinstance(node, list):
+            return any(contains_buy_action(value) for value in node)
+        return False
+
+    panel = {
+        "type": "box", "layout": "vertical", "spacing": "xs", "margin": "lg",
+        "contents": [
+            {"type": "separator", "color": C_BORDER, "margin": "sm"},
+            *[{"type": "text", "text": line, "size": "xs", "color": C_MUTED,
+               "wrap": True, "margin": "xs"} for line in lines],
+        ],
+    }
+
+    def insert(contents):
+        if not isinstance(contents, list):
+            return False
+        for index, child in enumerate(contents):
+            if (isinstance(child, dict) and child.get("type") == "box"
+                    and contains_buy_action(child)):
+                contents.insert(index, panel)
+                return True
+            if isinstance(child, dict):
+                for key, value in child.items():
+                    if key != "text" and insert(value):
+                        return True
+            elif isinstance(child, list) and insert(child):
+                return True
+        return False
+
+    if not insert(flex.get("contents", {}).get("body", {}).get("contents")):
+        return flex
+    return flex
+
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument("event");ap.add_argument("--send",action="store_true");ap.add_argument("--preview-json",action="store_true");ap.add_argument("--stock-name",default="");ap.add_argument("--flex-migration",action="store_true");a=ap.parse_args()
     path=Path(a.event)
@@ -147,6 +316,10 @@ def main():
             if isinstance(indicators.get("quality"),dict):
                 quality_snapshot=indicators["quality"]
         flex=enriched_flex
+        try:
+            flex=add_market_data_to_flex(flex,e)
+        except Exception as exc:
+            print(f"[LINE MARKET DATA SKIP] {e['stock_id']} {type(exc).__name__}",flush=True)
     except Exception as exc:
         print(f"[LINE INDICATOR SKIP] {e['stock_id']} {type(exc).__name__}: {exc}",flush=True)
         # Keep the original card and persist only a non-sensitive failure class.

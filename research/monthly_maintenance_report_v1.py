@@ -75,7 +75,7 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
 
     header = {"type": "box", "layout": "vertical", "backgroundColor": "#193B63",
               "paddingAll": "16px", "contents": [
-                  text("盤後資料維護", "lg", "#FFFFFF", "bold"),
+                  text("籌碼與基本面資料維護", "lg", "#FFFFFF", "bold"),
                   text(day + "｜資料同步摘要", "xs", "#D5E2F0")]}
     body = [text("籌碼集中度（SnowyOwl）", "md", "#26384D", "bold"),
             text(f"狀態：{chip_status}｜F10 {chip_total:,} 檔" if chip_total else f"狀態：{chip_status}｜F10 —"),
@@ -83,10 +83,10 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
                  f"{int(valid.get('concentration_3d', 0)):,}／{int(valid.get('concentration_5d', 0)):,} 檔"
                  if chip_total else "—")),
             {"type": "separator", "margin": "md"},
-            text("月營收（資料來源：FinMind）", "md", "#26384D", "bold"),
+            text("月營收（MOPS 官方開放資料）", "md", "#26384D", "bold"),
             text(f"狀態：{revenue_display}｜已更新 {revenue_ready:,}／{revenue_total:,} 檔"),
             text(f"待更新：{revenue_pending:,} 檔｜目標月份：{revenue_summary.get('target_period', '—')}")]
-    return {"type": "flex", "altText": f"{day} 盤後資料維護摘要",
+    return {"type": "flex", "altText": f"{day} 籌碼與基本面資料維護",
             "contents": {"type": "bubble", "size": "kilo", "header": header,
                          "body": {"type": "box", "layout": "vertical", "spacing": "md",
                                   "paddingAll": "16px", "contents": body}}}
