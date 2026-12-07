@@ -83,10 +83,10 @@ def build_flex(e):
     if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
     contents += [
       {"type":"text","text":spec["desc"],"size":"sm","color":"#676C75","wrap":True,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"text","text":"歷史回測區間｜同類型歷史樣本統計・非個股預測","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
-      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("達標中位日數",spec["common"],5),stat_cell("達標日數P75",spec["majority"],5),stat_cell("15日平均延伸",spec["extension"],7)]},
-      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"量化趨勢辨識","size":"md","weight":"bold","color":C_WHITE,"align":"center"},
-      {"type":"text","text":"QUANT TREND DETECTION","size":"xxs","weight":"regular","color":"#F4D69B","align":"center","margin":"xs","wrap":False}]},
+      {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
+      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("常見天數",spec["common"],5),stat_cell("多數天數",spec["majority"],5),stat_cell("最大延伸",spec["extension"],7)]},
+      {"type":"text","text":"最大延伸為15日內歷史樣本最大幅度之平均值","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
+      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"量化趨勢辨識","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
       {"type":"text","text":f"◷  辨識時間  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・非交易建議","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"歷史統計不代表未來表現","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
     ]
@@ -188,6 +188,12 @@ def _market_text(value, *, six_advantage=False):
     return f"{number:+.2f}%", color
 
 
+def _market_empty_cell():
+    return {"type": "box", "layout": "horizontal", "flex": 1,
+            "justifyContent": "center", "alignItems": "center",
+            "contents": [{"type": "filler"}]}
+
+
 def _market_value_cell(label, value, *, flex=1, six_advantage=False):
     rendered = _market_text(value, six_advantage=six_advantage)
     if rendered is None:
@@ -228,6 +234,7 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
     sections = []
     title_color = "#FFFFFF" if six_advantage else "#555B63"
     aux_color = "#DDB3BB" if six_advantage else C_MUTED
+    chip_added = False
     try:
         uri = path.resolve().as_uri() + "?mode=ro"
         with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
@@ -245,12 +252,13 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                 except (TypeError, ValueError):
                     chip_day = None
                 if chip_day == expected_chip_day:
-                    cells = [
+                    value_cells = [
                         _market_value_cell(label, value, six_advantage=six_advantage)
                         for label, value in zip(("1日", "3日", "5日"), row[1:4])
                     ]
-                    cells = [cell for cell in cells if cell is not None]
-                    if cells:
+                    if any(cell is not None for cell in value_cells):
+                        cells = [cell if cell is not None else _market_empty_cell()
+                                 for cell in value_cells]
                         sections.append({
                             "type": "box", "layout": "vertical", "spacing": "xs",
                             "margin": "sm",
@@ -269,6 +277,7 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                                  "contents": cells},
                             ],
                         })
+                        chip_added = True
 
             try:
                 row = conn.execute(
@@ -332,19 +341,20 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                             "color": "#FFE1B3" if six_advantage else "#D68A39",
                             "wrap": True, "margin": "xs",
                         })
-                    metric_cells = [
-                        _market_value_cell("YoY", yoy, six_advantage=six_advantage),
-                        _market_value_cell("MoM", mom, six_advantage=six_advantage),
-                    ]
-                    metric_cells = [cell for cell in metric_cells if cell is not None]
-                    if metric_cells:
+                    yoy_cell = _market_value_cell("YoY", yoy, six_advantage=six_advantage)
+                    mom_cell = _market_value_cell("MoM", mom, six_advantage=six_advantage)
+                    if yoy_cell is not None or mom_cell is not None:
                         revenue_contents.append({
-                            "type": "box", "layout": "horizontal", "spacing": "sm",
-                            "margin": "xs", "contents": metric_cells,
+                            "type": "box", "layout": "horizontal", "spacing": "xs",
+                            "margin": "xs", "contents": [
+                                yoy_cell if yoy_cell is not None else _market_empty_cell(),
+                                mom_cell if mom_cell is not None else _market_empty_cell(),
+                                _market_empty_cell(),
+                            ],
                         })
                     sections.append({
                         "type": "box", "layout": "vertical", "spacing": "xs",
-                        "margin": "sm", "contents": revenue_contents,
+                        "margin": "lg" if chip_added else "sm", "contents": revenue_contents,
                     })
     except (OSError, sqlite3.Error, ValueError):
         return sections
@@ -377,6 +387,18 @@ def add_market_data_to_flex(flex, event, db_path=None):
         return flex
 
 
+    def contains_text(node, expected):
+        if isinstance(node, dict):
+            if node.get("type") == "text" and node.get("text") == expected:
+                return True
+            return any(contains_text(value, expected) for key, value in node.items()
+                       if key != "text")
+        if isinstance(node, list):
+            return any(contains_text(value, expected) for value in node)
+        return False
+
+    has_chip = any(contains_text(section, "籌碼集中度") for section in sections)
+
     def is_buy_action_box(node):
         if not isinstance(node, dict) or node.get("type") != "box":
             return False
@@ -391,9 +413,13 @@ def add_market_data_to_flex(flex, event, db_path=None):
             for index, child in enumerate(node):
                 if is_buy_action_box(child):
                     additions = []
-                    if is_six:
-                        additions.append({"type": "separator", "color": "#A95561", "margin": "sm"})
-                    additions.extend(sections)
+                    if has_chip:
+                        additions.append({
+                            "type": "separator",
+                            "color": "#A95561" if is_six else "#ECEDEF",
+                            "margin": "lg",
+                        })
+                    additions.extend(sections
                     node[index:index] = additions
                     return True
                 if insert(child):

@@ -156,6 +156,32 @@ class QualityFlexStyleTests(unittest.TestCase):
         self.assertIn("5、20MA✦ 黃金交叉 Day1", texts(styled))
         self.assertIn("🔥 強勢買進訊號 🔥", texts(styled))
 
+    def test_history_backtest_heading_and_four_columns(self):
+        card = build_flex(event())
+        body = card["contents"]["body"]
+        nodes = list(walk(body))
+        self.assertNotIn("QUANT TREND DETECTION", [n.get("text") for n in nodes])
+        quant = next(n for n in nodes if n.get("text") == "量化趨勢辨識")
+        self.assertEqual((quant["size"], quant["weight"], quant["align"]), ("md", "bold", "center"))
+        quant_box = next(n for n in nodes if quant in n.get("contents", []))
+        self.assertEqual((quant_box["backgroundColor"], quant_box["cornerRadius"]),
+                         ("#981B25", "lg"))
+        self.assertIn("歷史回測區間", [n.get("text") for n in nodes])
+        self.assertIn("最大延伸為15日內歷史樣本最大幅度之平均值",
+                      [n.get("text") for n in nodes])
+        stat_row = next(
+            n for n in nodes if n.get("type") == "box" and n.get("layout") == "horizontal"
+            and [cell["contents"][0]["text"] for cell in n.get("contents", [])
+                 if cell.get("type") == "box" and cell.get("contents")]
+            == ["統計基準", "常見天數", "多數天數", "最大延伸"]
+        )
+        self.assertEqual([cell["contents"][1]["text"] for cell in stat_row["contents"]],
+                         ["+10%", "約4日", "7日內", "約+17%"])
+        self.assertEqual([cell["contents"][0]["size"] for cell in stat_row["contents"]],
+                         ["xxs"] * 4)
+        self.assertEqual([cell["contents"][1]["size"] for cell in stat_row["contents"]],
+                         ["sm"] * 4)
+
     def test_unknown_quality_keeps_unmodified_main_card(self):
         base = build_flex(event())
         styled = enrich_preview(base, {"quality": {"status": "UNKNOWN"}})

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from line_signal_notifier_v3 import (
-    add_market_data_to_flex, build_flex, market_data_lines,
+    add_market_data_to_flex, build_flex, market_data_lines, market_data_sections,
 )
 from line_indicator_flex_preview_v1 import enrich_preview
 from research.latest_market_data_v1 import sync_revenue_latest
@@ -230,6 +230,66 @@ class MarketFlexTests(TestCase):
                 self.assertTrue(white_panels)  # existing split-card lower half stays white
             if hint == "six_advantage":
                 self.assertEqual(final["contents"]["body"]["backgroundColor"], "#801B2B")
+
+    def test_chip_revenue_columns_and_separators_match_card_palette(self):
+        for hint, expected_separator in ((None, "#ECEDEF"), ("core", "#ECEDEF"),
+                                         ("six_advantage", "#A95561")):
+            with self.subTest(hint=hint):
+                sections = market_data_sections(
+                    _event(), self.db, six_advantage=(hint == "six_advantage"))
+                chip = next(section for section in sections
+                            if "籌碼集中度" in _texts(section))
+                revenue = next(section for section in sections
+                                if "10月營收" in _texts(section))
+                self.assertEqual(chip["margin"], "sm")
+                self.assertEqual(revenue["margin"], "lg")
+                chip_row = chip["contents"][1]
+                self.assertEqual(chip_row["spacing"], "xs")
+                self.assertEqual([cell["flex"] for cell in chip_row["contents"]], [1, 1, 1])
+                revenue_row = next(
+                    node for node in _walk(revenue)
+                    if node.get("type") == "box" and node.get("layout") == "horizontal"
+                    and any("YoY" in _texts(cell) or "MoM" in _texts(cell)
+                            for cell in node.get("contents", []))
+                )
+                self.assertEqual(revenue_row["spacing"], "xs")
+                self.assertEqual(len(revenue_row["contents"]), 3)
+                self.assertEqual([cell["flex"] for cell in revenue_row["contents"]], [1, 1, 1])
+                self.assertEqual(_texts(revenue_row["contents"][0])[:1], ["YoY"])
+                self.assertEqual(_texts(revenue_row["contents"][1])[:1], ["MoM"])
+                self.assertEqual(revenue_row["contents"][2]["contents"][0]["type"], "filler")
+
+                styled = enrich_preview(build_flex(_event()), {
+                    "osc": 0.08, "osc_delta": 0.01,
+                    "quality": {"status": "EVALUATED", "hint": hint},
+                })
+                with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                    final = add_market_data_to_flex(styled, _event(), self.db)
+                def find_chip_predecessor(node):
+                    if isinstance(node, dict):
+                        children = node.get("contents")
+                        if isinstance(children, list):
+                            for index, child in enumerate(children):
+                                if (child.get("type") == "box"
+                                        and child.get("layout") == "vertical"
+                                        and child.get("margin") == "sm"
+                                        and child.get("contents")
+                                        and "籌碼集中度" in _texts(child["contents"][0])):
+                                    return children[index - 1] if index else None
+                            for child in children:
+                                result = find_chip_predecessor(child)
+                                if result is not None:
+                                    return result
+                    elif isinstance(node, list):
+                        for child in node:
+                            result = find_chip_predecessor(child)
+                            if result is not None:
+                                return result
+                    return None
+                divider = find_chip_predecessor(final["contents"]["body"])
+                self.assertEqual(divider, {
+                    "type": "separator", "color": expected_separator, "margin": "lg",
+                })
 
     def test_missing_db_keeps_original_flex_exactly(self):
         base = build_flex(_event())
