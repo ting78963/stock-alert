@@ -447,10 +447,13 @@ def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
                     if period_index == latest_in_feed.get(sid, -1)
                     and period_index > latest_before.get(sid, -1)
                 )
-                corrected = sorted(set(current_changes["corrected"]) |
-                                   set(prior_changes["corrected"]))
+                current_corrected = sorted(current_changes["corrected"])
+                prior_corrected = sorted(prior_changes["corrected"])
+                corrected = sorted(set(current_corrected) | set(prior_corrected))
                 period_stats[period] = {
                     "new": new_rows, "corrected": corrected,
+                    "current_corrected": current_corrected,
+                    "prior_corrected": prior_corrected,
                     "valid_count": current_group["valid_count"] if current_group
                                    else len(prior_rows),
                     "group": current_group,
@@ -534,6 +537,10 @@ def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
                 "periods": parsed["periods"],
                 "valid_count": len(market_symbol_sets[market]),
                 "new_filing_count": sum(len(x["new"]) for x in period_stats.values()),
+                "current_correction_count": sum(
+                    len(x["current_corrected"]) for x in period_stats.values()),
+                "prior_correction_count": sum(
+                    len(x["prior_corrected"]) for x in period_stats.values()),
                 "correction_count": sum(len(x["corrected"]) for x in period_stats.values()),
                 "provider_report_date": parsed["provider_report_date"],
                 "source_sha256": parsed["sha256"],
