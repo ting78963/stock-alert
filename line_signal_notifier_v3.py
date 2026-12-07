@@ -108,6 +108,303 @@ def send(e,flex):
     except Exception as ex:stop(f"LINE request failed: {ex!r}")
     if status!=200:stop(f"Unexpected LINE status {status}: {payload[:500]}")
     return status
+
+def _market_display_value(value):
+    """Return a finite percentage string; NULL/invalid values stay absent."""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return f"{number:+.2f}%"
+
+
+def _market_latest_completed_day(as_of_day):
+    """Return the locally covered latest completed TAIEX day before signal day.
+
+    This is read-only and never calls Fugle. A stale/missing coverage cursor
+    makes chip data unavailable instead of letting an older row look current.
+    """
+    import json
+    from datetime import date, timedelta
+    path = Path(os.environ.get(
+        "TAIEX_HISTORY_PATH",
+        "/var/data/stock-alert/market_data/taiex_daily.json"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("schema") != "taiex_daily_v1":
+            return None
+        covered = date.fromisoformat(str(payload.get("covered_through") or ""))
+        signal_day = date.fromisoformat(as_of_day)
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            return None
+        completed = [
+            date.fromisoformat(str(row.get("date")))
+            for row in rows if isinstance(row, dict)
+            and str(row.get("date", "")) < signal_day.isoformat()
+        ]
+        if not completed:
+            return None
+        latest = max(completed)
+        if covered < latest:
+            return None
+        # A Friday cursor is still current on Monday when the intervening
+        # calendar days are only the weekend. Weekday holidays remain UNKNOWN
+        # unless the store's coverage cursor has advanced across them.
+        required_through = signal_day - timedelta(days=1)
+        if covered < required_through:
+            gap = (required_through - covered).days
+            if gap > 2 or any(
+                (covered + timedelta(days=offset)).weekday() < 5
+                for offset in range(1, gap + 1)
+            ):
+                return None
+        return latest.isoformat()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _market_text(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        import math
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    color = "#B4232C" if number > 0 else "#16804A" if number < 0 else C_MUTED
+    return f"{number:+.2f}%", color
+
+
+def _market_value_cell(label, value, *, flex=1):
+    rendered = _market_text(value)
+    if rendered is None:
+        return None
+    value_text, color = rendered
+    return {
+        "type": "box", "layout": "horizontal", "flex": flex,
+        "justifyContent": "center", "alignItems": "center", "spacing": "xs",
+        "contents": [
+            {"type": "text", "text": label, "size": "xxs", "color": C_MUTED,
+             "wrap": False, "flex": 0},
+            {"type": "text", "text": value_text, "size": "xs", "color": color,
+             "weight": "bold", "wrap": False, "flex": 0},
+        ],
+    }
+
+
+def market_data_sections(event, db_path=None):
+    """Build compact optional chip/revenue sections from latest-only SQLite.
+
+    Chip rows are displayed only when they match the most recently completed
+    trading day available in the local TAIEX store. All reads are read-only.
+    """
+    import re
+    import sqlite3
+    from datetime import date
+    if db_path is None:
+        db_path = os.environ.get(
+            "SHARED_HISTORY_DB",
+            "/var/data/stock-alert/shared_history_stage_v1.sqlite3")
+    path = Path(db_path)
+    if not path.is_file():
+        return []
+    stock_id = str(event.get("stock_id") or "").strip()
+    if stock_id.isdigit():
+        stock_id = stock_id.zfill(4)
+    try:
+        as_of = date.fromisoformat(str(event.get("date") or "")[:10]).isoformat()
+    except (TypeError, ValueError):
+        return []
+    sections = []
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
+            try:
+                row = conn.execute(
+                    "SELECT trade_date, concentration_1d, concentration_3d, concentration_5d "
+                    "FROM chip_concentration_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            expected_chip_day = _market_latest_completed_day(as_of)
+            if row and expected_chip_day:
+                try:
+                    chip_day = date.fromisoformat(str(row[0])).isoformat()
+                except (TypeError, ValueError):
+                    chip_day = None
+                if chip_day == expected_chip_day:
+                    cells = [
+                        _market_value_cell(label, value)
+                        for label, value in zip(("1日", "3日", "5日"), row[1:4])
+                    ]
+                    cells = [cell for cell in cells if cell is not None]
+                    if cells:
+                        sections.append({
+                            "type": "box", "layout": "vertical", "spacing": "xs",
+                            "margin": "md", "backgroundColor": C_WHITE,
+                            "contents": [
+                                {"type": "box", "layout": "horizontal",
+                                 "justifyContent": "space-between", "alignItems": "center",
+                                 "contents": [
+                                     {"type": "text", "text": "籌碼集中度",
+                                      "size": "sm", "weight": "bold", "color": C_TEXT,
+                                      "flex": 1, "wrap": False},
+                                     {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d"),
+                                      "size": "xs", "color": C_MUTED, "align": "end",
+                                      "flex": 0, "wrap": False},
+                                 ]},
+                                {"type": "box", "layout": "horizontal", "spacing": "xs",
+                                 "contents": cells},
+                            ],
+                        })
+
+            try:
+                row = conn.execute(
+                    "SELECT revenue_period, yoy_pct, mom_pct, months_high, "
+                    "high_since_2013, first_observed_date, data_updated_date "
+                    "FROM stock_month_revenue_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            if row:
+                period, yoy, mom, months_high, high_since, first_seen, updated = row
+                try:
+                    if date.fromisoformat(str(updated)).isoformat() > as_of:
+                        return sections
+                except (TypeError, ValueError):
+                    return sections
+                if not isinstance(period, str) or not re.fullmatch(r"\d{4}-\d{2}", period):
+                    period = None
+                if period:
+                    try:
+                        year, month = (int(part) for part in period.split("-", 1))
+                        as_of_date = date.fromisoformat(as_of)
+                        if (year < 2013 or not 1 <= month <= 12
+                                or year * 12 + month - 1 >
+                                as_of_date.year * 12 + as_of_date.month - 1):
+                            period = None
+                    except (TypeError, ValueError):
+                        period = None
+                if period:
+                    try:
+                        observed = date.fromisoformat(str(first_seen))
+                        if observed.isoformat() > as_of:
+                            observed = None
+                    except (TypeError, ValueError):
+                        observed = None
+                    header_contents = [
+                        {"type": "text", "text": f"{int(period[5:])}月營收",
+                         "size": "sm", "weight": "bold", "color": C_TEXT,
+                         "flex": 1, "wrap": False}
+                    ]
+                    if observed:
+                        header_contents.append({
+                            "type": "text", "text": observed.strftime("%m/%d") + " 取得",
+                            "size": "xs", "color": C_MUTED, "align": "end",
+                            "flex": 0, "wrap": False,
+                        })
+                    revenue_contents = [{
+                        "type": "box", "layout": "horizontal",
+                        "justifyContent": "space-between", "alignItems": "center",
+                        "contents": header_contents,
+                    }]
+                    high_labels = []
+                    if isinstance(months_high, int) and not isinstance(months_high, bool) and months_high > 0:
+                        high_labels.append(f"🔥 {months_high}個月新高")
+                    if high_since in (1, True):
+                        high_labels.append("2013年以來新高")
+                    if high_labels:
+                        revenue_contents.append({
+                            "type": "text", "text": "｜".join(high_labels),
+                            "size": "xs", "weight": "bold", "color": "#E67E22",
+                            "wrap": True, "margin": "xs",
+                        })
+                    metric_cells = [
+                        _market_value_cell("YoY", yoy),
+                        _market_value_cell("MoM", mom),
+                    ]
+                    metric_cells = [cell for cell in metric_cells if cell is not None]
+                    if metric_cells:
+                        revenue_contents.append({
+                            "type": "box", "layout": "horizontal", "spacing": "sm",
+                            "margin": "xs", "contents": metric_cells,
+                        })
+                    sections.append({
+                        "type": "box", "layout": "vertical", "spacing": "xs",
+                        "margin": "md", "backgroundColor": C_WHITE,
+                        "contents": revenue_contents,
+                    })
+    except (OSError, sqlite3.Error, ValueError):
+        return sections
+    return sections
+
+
+def market_data_lines(event, db_path=None):
+    """Compatibility helper returning display text; never exposes Day N."""
+    result = []
+    for section in market_data_sections(event, db_path):
+        def visit(node):
+            if isinstance(node, dict):
+                if node.get("type") == "text":
+                    result.append(node["text"])
+                for key, value in node.items():
+                    if key != "text":
+                        visit(value)
+            elif isinstance(node, list):
+                for value in node:
+                    visit(value)
+        visit(section)
+    return result
+
+
+def add_market_data_to_flex(flex, event, db_path=None):
+    """Insert optional white, readable data panels before the existing buy action."""
+    sections = market_data_sections(event, db_path)
+    if not sections:
+        return flex
+
+    panel = {
+        "type": "box", "layout": "vertical", "spacing": "xs", "margin": "md",
+        "contents": [
+            {"type": "separator", "color": C_BORDER, "margin": "sm"},
+            *sections,
+        ],
+    }
+
+    def is_buy_action_box(node):
+        if not isinstance(node, dict) or node.get("type") != "box":
+            return False
+        return any(
+            isinstance(child, dict) and child.get("type") == "text"
+            and "立即買進" in str(child.get("text", ""))
+            for child in node.get("contents", [])
+        )
+
+    def insert(node):
+        if isinstance(node, list):
+            for index, child in enumerate(node):
+                if is_buy_action_box(child):
+                    node.insert(index, panel)
+                    return True
+                if insert(child):
+                    return True
+        elif isinstance(node, dict):
+            return insert(node.get("contents"))
+        return False
+
+    if not insert(flex.get("contents", {}).get("body", {}).get("contents")):
+        return flex
+    return flex
+
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument("event");ap.add_argument("--send",action="store_true");ap.add_argument("--preview-json",action="store_true");ap.add_argument("--stock-name",default="");ap.add_argument("--flex-migration",action="store_true");a=ap.parse_args()
     path=Path(a.event)
@@ -147,6 +444,10 @@ def main():
             if isinstance(indicators.get("quality"),dict):
                 quality_snapshot=indicators["quality"]
         flex=enriched_flex
+        try:
+            flex=add_market_data_to_flex(flex,e)
+        except Exception as exc:
+            print(f"[LINE MARKET DATA SKIP] {e['stock_id']} {type(exc).__name__}",flush=True)
     except Exception as exc:
         print(f"[LINE INDICATOR SKIP] {e['stock_id']} {type(exc).__name__}: {exc}",flush=True)
         # Keep the original card and persist only a non-sensitive failure class.
