@@ -173,81 +173,213 @@ def parse_mops_csv(raw: bytes | str, *, expected_period: str, symbols: Iterable[
     }
 
 
+def _period_previous(period: str) -> str:
+    year, month = (int(x) for x in normalize_period(period).split("-"))
+    index = year * 12 + month - 2
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
 def parse_open_data_snapshot(raw: bytes | str, *, symbols: Iterable[str], market: str,
                              retrieved_on: str) -> dict:
-    """Parse the authorized current Open Data CSV and its preceding-month column.
-
-    The feed is a current snapshot, not a historical archive. It may lag the
-    MOPS month-in-progress; the returned ``period`` records what it actually
-    contains, never the calendar month guessed by the caller.
-    """
+    """Parse a current feed by (stock_id, revenue period); missing values stay absent."""
     if market not in MARKET_PATH:
         raise MopsRevenueError("invalid_market")
+    try:
+        retrieved_day = date.fromisoformat(retrieved_on)
+    except (TypeError, ValueError):
+        raise MopsRevenueError("invalid_retrieval_date") from None
+    ids = {str(x).strip() for x in symbols}
+    if not ids or any(not x.isdigit() for x in ids):
+        raise MopsRevenueError("invalid_f10_roster")
+
     text = _decode_csv(raw)
     matrix = list(csv.reader(io.StringIO(text)))
     header_index = next((i for i, row in enumerate(matrix)
-                         if "資料年月" in [str(x).strip().lstrip("\ufeff") for x in row]
-                         and "公司代號" in [str(x).strip().lstrip("\ufeff") for x in row]), None)
+                         if {"資料年月", "公司代號"}.issubset(
+                             {str(x).strip().lstrip("\ufeff") for x in row})), None)
     if header_index is None:
         raise MopsRevenueError("open_data_columns_missing")
     headers = [str(x).strip().lstrip("\ufeff") for x in matrix[header_index]]
-    rows = [dict(zip(headers, row)) for row in matrix[header_index + 1:]
-            if len(row) >= len(headers) and any(str(x).strip() for x in row)]
-    if not rows:
-        raise MopsRevenueError("open_data_csv_empty")
-    required = {"資料年月", "公司代號", "營業收入-當月營收", "營業收入-上月營收"}
-    if not required.issubset(set(headers)):
+    if not {"資料年月", "公司代號", "營業收入-當月營收",
+            "營業收入-上月營收"}.issubset(headers):
         raise MopsRevenueError("open_data_columns_missing")
-    periods = {normalize_period(row.get("資料年月")) for row in rows
-               if str(row.get("公司代號", "")).strip().isdigit()}
-    if len(periods) != 1:
-        raise MopsRevenueError("open_data_period_ambiguous")
-    period = next(iter(periods))
-    current = parse_mops_csv(
-        raw, expected_period=period, symbols=symbols, market=market,
-        retrieved_on=retrieved_on, source_url=OPEN_DATA_URLS[market],
-        mark_first_observed=True,
-    )
-    previous_index = int(period[:4]) * 12 + int(period[5:]) - 2
-    previous_period = f"{previous_index // 12:04d}-{previous_index % 12 + 1:02d}"
-    allowed = {str(x).strip() for x in symbols}
-    prior_rows = []
-    for row in rows:
-        sid = str(row.get("公司代號", "")).strip()
-        if sid not in allowed:
-            continue
-        amount = _amount(row.get("營業收入-上月營收"))
-        if amount is None:
-            continue
-        prior_rows.append({
-            "stock_id": sid, "revenue_year": int(previous_period[:4]),
-            "revenue_month": int(previous_period[5:]),
-            "provider_date": _next_month_first(int(previous_period[:4]), int(previous_period[5:])),
-            "revenue": amount, "yoy_pct": None, "mom_pct": None,
-            "months_high": None, "create_time": None,
-            "source": f"MOPS_T21_{market.upper()}_OPEN_DATA",
-            # The previous-month column is historical context, not a new filing.
-            "first_observed_date": None,
-        })
-    if len({r["stock_id"] for r in prior_rows}) != len(prior_rows):
-        raise MopsRevenueError("open_data_duplicate_symbol")
+
+    source_rows: dict[str, int] = {}
+    current: dict[tuple[str, str], dict] = {}
+    prior: dict[tuple[str, str], dict] = {}
+    seen: set[tuple[str, str]] = set()
     source_name = f"MOPS_T21_{market.upper()}_OPEN_DATA"
-    current["source"] = source_name
-    for item in current["rows"] + prior_rows:
-        item["source"] = source_name
-    current["prior_period"] = previous_period
-    current["prior_rows"] = prior_rows
-    return current
+    for raw_row in matrix[header_index + 1:]:
+        if not raw_row or not any(str(value).strip() for value in raw_row):
+            continue
+        if len(raw_row) < len(headers):
+            raise MopsRevenueError("malformed_csv_row")
+        item = dict(zip(headers, raw_row))
+        sid = str(item.get("公司代號", "")).strip()
+        if sid not in ids:
+            continue
+        period = normalize_period(item.get("資料年月"))
+        month_day = date(int(period[:4]), int(period[5:]), 1)
+        if (month_day.year, month_day.month) > (retrieved_day.year, retrieved_day.month):
+            raise MopsRevenueError("revenue_period_in_future")
+        key = (sid, period)
+        if key in seen:
+            raise MopsRevenueError("duplicate_stock_period")
+        seen.add(key)
+        source_rows[period] = source_rows.get(period, 0) + 1
+
+        amount = _amount(item.get("營業收入-當月營收"))
+        if amount is not None:
+            current[key] = {
+                "stock_id": sid, "revenue_year": int(period[:4]),
+                "revenue_month": int(period[5:]),
+                "provider_date": _next_month_first(int(period[:4]), int(period[5:])),
+                "revenue": amount,
+                "yoy_pct": _optional_percent(item.get("營業收入-去年同月增減(%)")),
+                "mom_pct": _optional_percent(item.get("營業收入-上月比較增減(%)")),
+                "months_high": None, "create_time": None,
+                "source": source_name, "first_observed_date": None,
+            }
+
+        prior_amount = _amount(item.get("營業收入-上月營收"))
+        prior_period = _period_previous(period)
+        if prior_amount is not None:
+            prior_key = (sid, prior_period)
+            prior_row = {
+                "stock_id": sid, "revenue_year": int(prior_period[:4]),
+                "revenue_month": int(prior_period[5:]),
+                "provider_date": _next_month_first(int(prior_period[:4]), int(prior_period[5:])),
+                "revenue": prior_amount, "yoy_pct": None, "mom_pct": None,
+                "months_high": None, "create_time": None,
+                "source": source_name, "first_observed_date": None,
+            }
+            old = prior.get(prior_key)
+            if old is not None and old["revenue"] != prior_amount:
+                raise MopsRevenueError("open_data_prior_period_conflict")
+            prior[prior_key] = prior_row
+
+    if not source_rows:
+        raise MopsRevenueError("open_data_csv_empty")
+    for key in set(current) & set(prior):
+        if current[key]["revenue"] != prior[key]["revenue"]:
+            raise MopsRevenueError("open_data_current_prior_conflict")
+        prior.pop(key)
+
+    report_date = _find_report_date(text)
+    digest = sha256(text.encode("utf-8")).hexdigest()
+    payload_bytes = len(raw) if isinstance(raw, bytes) else len(raw.encode("utf-8"))
+    groups, distribution = [], {}
+    for period in sorted(source_rows):
+        period_rows = [row for (sid, p), row in current.items() if p == period]
+        distribution[period] = {
+            "source_row_count": source_rows[period],
+            "valid_revenue_count": len(period_rows),
+            "provider_report_date": report_date,
+        }
+        groups.append({
+            "period": period, "market": market, "rows": period_rows,
+            "valid_count": len(period_rows),
+            "missing_count": max(0, len(ids) - len({r["stock_id"] for r in period_rows})),
+            "f10_count": len(ids), "source_url": OPEN_DATA_URLS[market],
+            "retrieved_on": retrieved_on, "sha256": digest,
+            "provider_report_date": report_date, "payload_bytes": payload_bytes,
+            "source": source_name,
+        })
+    prior_groups: dict[str, list[dict]] = {}
+    for (_, period), row in prior.items():
+        prior_groups.setdefault(period, []).append(row)
+    rows = [row for group in groups for row in group["rows"]]
+    prior_rows = [row for period in sorted(prior_groups) for row in prior_groups[period]]
+    periods = sorted(source_rows)
+    return {
+        "period": max(periods), "periods": periods, "market": market,
+        "rows": rows, "period_groups": groups,
+        "prior_period": _period_previous(periods[0]) if len(periods) == 1 else None,
+        "prior_periods": sorted(prior_groups), "prior_rows": prior_rows,
+        "prior_groups": prior_groups, "period_distribution": distribution,
+        "f10_count": len(ids), "valid_count": len(rows),
+        "missing_count": max(0, len(ids) - len({r["stock_id"] for r in rows})),
+        "source_url": OPEN_DATA_URLS[market], "retrieved_on": retrieved_on,
+        "sha256": digest, "provider_report_date": report_date,
+        "payload_bytes": payload_bytes, "source": source_name,
+    }
+
+
+def _latest_period_by_symbol(db_path: str | Path, symbols: Iterable[str]) -> dict[str, int]:
+    ids = sorted({str(x).strip() for x in symbols})
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    try:
+        with closing(sqlite3.connect(str(db_path), timeout=10)) as conn:
+            rows = conn.execute(
+                f"SELECT stock_id,MAX(revenue_year*12+revenue_month-1) "
+                f"FROM stock_month_revenue WHERE stock_id IN ({marks}) GROUP BY stock_id", ids
+            ).fetchall()
+        return {str(sid): int(period) for sid, period in rows if period is not None}
+    except sqlite3.Error:
+        raise MopsRevenueError("history_latest_period_read_failed") from None
+
+
+def _source_market(source: str) -> str | None:
+    if source.startswith("MOPS_T21_SII"):
+        return "sii"
+    if source.startswith("MOPS_T21_OTC"):
+        return "otc"
+    return None
+
+
+def _preflight_market_conflicts(db_path: str | Path, rows: list[dict],
+                                source_name: str) -> None:
+    """Reject conflicting values only when the stored record came from the other board."""
+    incoming_market = _source_market(source_name)
+    try:
+        with closing(sqlite3.connect(str(db_path), timeout=10)) as conn:
+            for row in rows:
+                existing = conn.execute(
+                    "SELECT revenue,source FROM stock_month_revenue "
+                    "WHERE stock_id=? AND revenue_year=? AND revenue_month=?",
+                    (row["stock_id"], row["revenue_year"], row["revenue_month"]),
+                ).fetchone()
+                stored_market = _source_market(str(existing[1])) if existing else None
+                if (stored_market and incoming_market and stored_market != incoming_market
+                        and int(existing[0]) != int(row["revenue"])):
+                    raise MopsRevenueError("cross_market_month_conflict")
+    except sqlite3.Error:
+        raise MopsRevenueError("history_conflict_preflight_failed") from None
+
+
+def _record_source_period_distribution(db_path: str | Path, retrieved_on: str,
+                                       market: str, parsed: Mapping) -> None:
+    """Persist the valid source snapshot's month/date distribution before merging."""
+    try:
+        with closing(sqlite3.connect(str(db_path), timeout=10)) as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS mops_daily_source_period_distribution(
+              retrieved_on TEXT NOT NULL, market TEXT NOT NULL CHECK(market IN ('sii','otc')),
+              revenue_period TEXT NOT NULL, provider_report_date TEXT NULL,
+              source_row_count INTEGER NOT NULL, valid_revenue_count INTEGER NOT NULL,
+              source_sha256 TEXT NOT NULL,
+              PRIMARY KEY(retrieved_on,market,revenue_period))""")
+            for period, item in parsed["period_distribution"].items():
+                conn.execute("""INSERT INTO mops_daily_source_period_distribution
+                  VALUES(?,?,?,?,?,?,?) ON CONFLICT(retrieved_on,market,revenue_period)
+                  DO UPDATE SET provider_report_date=excluded.provider_report_date,
+                    source_row_count=excluded.source_row_count,
+                    valid_revenue_count=excluded.valid_revenue_count,
+                    source_sha256=excluded.source_sha256""",
+                  (retrieved_on, market, period, item["provider_report_date"],
+                   item["source_row_count"], item["valid_revenue_count"], parsed["sha256"]))
+            conn.commit()
+    except sqlite3.Error:
+        raise MopsRevenueError("source_observation_write_failed") from None
 
 
 def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
                           retrieved_on: str, fetcher=None) -> dict:
-    """Fetch official current feeds independently; one board failure is isolated."""
+    """Update each valid stock/period independently; isolate the two board feeds."""
     ids = sorted({str(x).strip() for x in symbols})
     if not ids or any(not sid.isdigit() for sid in ids):
         raise MopsRevenueError("invalid_f10_roster")
-    # Initialize/upgrade the official history schema before _existing_values()
-    # performs any reads. This also makes a new, zero-byte staging DB safe.
     path = Path(db_path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -256,96 +388,162 @@ def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
             conn.commit()
     except (OSError, sqlite3.Error):
         raise MopsRevenueError("history_schema_initialize_failed") from None
+
     fetcher = fetcher or _fetch_open_data_csv
-    market_results = {}
-    market_symbol_sets = {"sii": set(), "otc": set()}
+    market_results, market_symbol_sets = {}, {"sii": set(), "otc": set()}
     for market, url in OPEN_DATA_URLS.items():
         try:
             raw = fetcher(url)
             parsed = parse_open_data_snapshot(raw, symbols=ids, market=market,
-                                              retrieved_on=retrieved_on)
-            market_symbol_sets[market] = {row["stock_id"] for row in parsed["rows"]}
-            before = _existing_values(db_path, parsed["rows"] + parsed["prior_rows"])
-            current_changes = compare_observations(
-                {r["stock_id"]: before[(parsed["period"], r["stock_id"])]
-                 for r in parsed["rows"] if (parsed["period"], r["stock_id"]) in before},
-                {r["stock_id"]: int(r["revenue"]) for r in parsed["rows"]},
+                                               retrieved_on=retrieved_on)
+            _record_source_period_distribution(db_path, retrieved_on, market, parsed)
+            source_name = parsed["source"]
+            current_groups = {g["period"]: g for g in parsed["period_groups"]}
+            prior_groups = parsed["prior_groups"]
+            latest_before = _latest_period_by_symbol(db_path, ids)
+            latest_in_feed = {}
+            for group in current_groups.values():
+                period_index = int(group["period"][:4]) * 12 + int(group["period"][5:]) - 1
+                for row in group["rows"]:
+                    market_symbol_sets[market].add(row["stock_id"])
+                    latest_in_feed[row["stock_id"]] = max(
+                        period_index, latest_in_feed.get(row["stock_id"], -1))
+            for group in current_groups.values():
+                period_index = int(group["period"][:4]) * 12 + int(group["period"][5:]) - 1
+                for row in group["rows"]:
+                    row["first_observed_date"] = (
+                        retrieved_on if (period_index == latest_in_feed[row["stock_id"]]
+                                         and period_index > latest_before.get(row["stock_id"], -1))
+                        else None
+                    )
+            for rows in prior_groups.values():
+                for row in rows:
+                    row["first_observed_date"] = None
+
+            _preflight_market_conflicts(
+                db_path, parsed["rows"] + parsed["prior_rows"], source_name
             )
-            prior_changes = compare_observations(
-                {r["stock_id"]: before[(parsed["prior_period"], r["stock_id"])]
-                 for r in parsed["prior_rows"] if (parsed["prior_period"], r["stock_id"]) in before},
-                {r["stock_id"]: int(r["revenue"]) for r in parsed["prior_rows"]},
-            )
-            merge_market_month(db_path, parsed, estimated_growth_bytes=0)
-            if parsed["prior_rows"]:
-                prior = {**parsed, "period": parsed["prior_period"],
-                         "rows": parsed["prior_rows"],
-                         "valid_count": len(parsed["prior_rows"]),
-                         "missing_count": len(ids) - len(parsed["prior_rows"])}
-                merge_market_month(db_path, prior, estimated_growth_bytes=0)
+
+            period_stats = {}
+            for period in sorted(set(current_groups) | set(prior_groups)):
+                current_group = current_groups.get(period)
+                current_rows = current_group["rows"] if current_group else []
+                prior_rows = prior_groups.get(period, [])
+                rows = current_rows + prior_rows
+                before = _existing_values(db_path, rows)
+                current_changes = compare_observations(
+                    {r["stock_id"]: before[(period, r["stock_id"])]
+                     for r in current_rows if (period, r["stock_id"]) in before},
+                    {r["stock_id"]: int(r["revenue"]) for r in current_rows},
+                )
+                prior_changes = compare_observations(
+                    {r["stock_id"]: before[(period, r["stock_id"])]
+                     for r in prior_rows if (period, r["stock_id"]) in before},
+                    {r["stock_id"]: int(r["revenue"]) for r in prior_rows},
+                )
+                period_index = int(period[:4]) * 12 + int(period[5:]) - 1
+                new_rows = sorted(
+                    sid for sid in current_changes["added"]
+                    if period_index == latest_in_feed.get(sid, -1)
+                    and period_index > latest_before.get(sid, -1)
+                )
+                corrected = sorted(set(current_changes["corrected"]) |
+                                   set(prior_changes["corrected"]))
+                period_stats[period] = {
+                    "new": new_rows, "corrected": corrected,
+                    "valid_count": current_group["valid_count"] if current_group
+                                   else len(prior_rows),
+                    "group": current_group,
+                }
+                if rows:
+                    metadata = current_group or {
+                        "period": period, "market": market, "rows": prior_rows,
+                        "valid_count": len(prior_rows),
+                        "missing_count": max(0, len(ids) - len(prior_rows)),
+                        "f10_count": len(ids), "source_url": parsed["source_url"],
+                        "retrieved_on": retrieved_on, "sha256": parsed["sha256"],
+                        "provider_report_date": parsed["provider_report_date"],
+                        "payload_bytes": parsed["payload_bytes"], "source": source_name,
+                    }
+                    merge_market_month(db_path, {**metadata, "rows": rows,
+                        "valid_count": len(rows),
+                        "missing_count": max(0, len(ids) - len(rows))},
+                        estimated_growth_bytes=0)
+
             with closing(sqlite3.connect(str(db_path), timeout=10)) as conn:
-                conn.execute("""CREATE TABLE IF NOT EXISTS mops_daily_observation(
+                conn.executescript("""CREATE TABLE IF NOT EXISTS mops_daily_source_period_distribution(
+                  retrieved_on TEXT NOT NULL, market TEXT NOT NULL CHECK(market IN ('sii','otc')),
+                  revenue_period TEXT NOT NULL, provider_report_date TEXT NULL,
+                  source_row_count INTEGER NOT NULL, valid_revenue_count INTEGER NOT NULL,
+                  source_sha256 TEXT NOT NULL,
+                  PRIMARY KEY(retrieved_on,market,revenue_period));
+                  CREATE TABLE IF NOT EXISTS mops_daily_observation(
                   retrieved_on TEXT NOT NULL, market TEXT NOT NULL CHECK(market IN ('sii','otc')),
                   revenue_year INTEGER NOT NULL, revenue_month INTEGER NOT NULL,
                   provider_report_date TEXT NULL, f10_count INTEGER NOT NULL,
                   valid_count INTEGER NOT NULL, new_filing_count INTEGER NOT NULL,
                   correction_count INTEGER NOT NULL, source_sha256 TEXT NOT NULL,
-                  PRIMARY KEY(retrieved_on,market,revenue_year,revenue_month))""")
-                conn.execute("""CREATE TABLE IF NOT EXISTS mops_daily_observation_change(
+                  PRIMARY KEY(retrieved_on,market,revenue_year,revenue_month));
+                  CREATE TABLE IF NOT EXISTS mops_daily_observation_change(
                   retrieved_on TEXT NOT NULL, market TEXT NOT NULL CHECK(market IN ('sii','otc')),
                   revenue_year INTEGER NOT NULL, revenue_month INTEGER NOT NULL,
                   stock_id TEXT NOT NULL, change_type TEXT NOT NULL
                     CHECK(change_type IN ('NEW_FILING','CORRECTION')),
-                  PRIMARY KEY(retrieved_on,market,revenue_year,revenue_month,stock_id,change_type))""")
-                current_year, current_month = int(parsed["period"][:4]), int(parsed["period"][5:])
-                prior_year, prior_month = int(parsed["prior_period"][:4]), int(parsed["prior_period"][5:])
-                changes = []
-                changes.extend((retrieved_on, market, current_year, current_month, sid, "NEW_FILING")
-                               for sid in current_changes["added"])
-                changes.extend((retrieved_on, market, current_year, current_month, sid, "CORRECTION")
-                               for sid in current_changes["corrected"])
-                changes.extend((retrieved_on, market, prior_year, prior_month, sid, "CORRECTION")
-                               for sid in prior_changes["corrected"])
-                conn.executemany("INSERT OR IGNORE INTO mops_daily_observation_change "
-                                 "VALUES(?,?,?,?,?,?)", changes)
-                new_count, correction_count = conn.execute(
-                    "SELECT SUM(change_type='NEW_FILING'),SUM(change_type='CORRECTION') "
-                    "FROM mops_daily_observation_change WHERE retrieved_on=? AND market=?",
-                    (retrieved_on, market)).fetchone()
-                correction_rows = conn.execute(
-                    "SELECT revenue_year,revenue_month,COUNT(*) FROM mops_daily_observation_change "
-                    "WHERE retrieved_on=? AND market=? AND change_type='CORRECTION' "
-                    "GROUP BY revenue_year,revenue_month", (retrieved_on, market)).fetchall()
-                correction_by_period = {(int(y), int(m)): int(count)
-                                        for y, m, count in correction_rows}
-                conn.execute("""INSERT INTO mops_daily_observation VALUES(?,?,?,?,?,?,?,?,?,?)
-                  ON CONFLICT(retrieved_on,market,revenue_year,revenue_month) DO UPDATE SET
-                  provider_report_date=excluded.provider_report_date,
-                  f10_count=excluded.f10_count,valid_count=excluded.valid_count,
-                  new_filing_count=excluded.new_filing_count,
-                  correction_count=excluded.correction_count,
-                  source_sha256=excluded.source_sha256""",
-                  (retrieved_on, market, int(parsed["period"][:4]), int(parsed["period"][5:]),
-                   parsed.get("provider_report_date"), len(ids), parsed["valid_count"],
-                   int(new_count or 0), int(correction_count or 0),
-                   parsed["sha256"]))
+                  PRIMARY KEY(retrieved_on,market,revenue_year,revenue_month,stock_id,change_type));""")
+                for period, item in parsed["period_distribution"].items():
+                    conn.execute("""INSERT INTO mops_daily_source_period_distribution
+                      VALUES(?,?,?,?,?,?,?) ON CONFLICT(retrieved_on,market,revenue_period)
+                      DO UPDATE SET provider_report_date=excluded.provider_report_date,
+                        source_row_count=excluded.source_row_count,
+                        valid_revenue_count=excluded.valid_revenue_count,
+                        source_sha256=excluded.source_sha256""",
+                      (retrieved_on, market, period, item["provider_report_date"],
+                       item["source_row_count"], item["valid_revenue_count"], parsed["sha256"]))
+                for period, stats in period_stats.items():
+                    year, month = (int(x) for x in period.split("-"))
+                    changes = [
+                        (retrieved_on, market, year, month, sid, "NEW_FILING")
+                        for sid in stats["new"]
+                    ] + [
+                        (retrieved_on, market, year, month, sid, "CORRECTION")
+                        for sid in stats["corrected"]
+                    ]
+                    conn.executemany("INSERT OR IGNORE INTO mops_daily_observation_change "
+                                     "VALUES(?,?,?,?,?,?)", changes)
+                    new_count, correction_count = conn.execute(
+                        "SELECT SUM(change_type='NEW_FILING'),SUM(change_type='CORRECTION') "
+                        "FROM mops_daily_observation_change WHERE retrieved_on=? AND market=? "
+                        "AND revenue_year=? AND revenue_month=?",
+                        (retrieved_on, market, year, month)).fetchone()
+                    group = stats["group"]
+                    conn.execute("""INSERT INTO mops_daily_observation VALUES(?,?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(retrieved_on,market,revenue_year,revenue_month) DO UPDATE SET
+                      provider_report_date=excluded.provider_report_date,
+                      f10_count=excluded.f10_count,valid_count=excluded.valid_count,
+                      new_filing_count=excluded.new_filing_count,
+                      correction_count=excluded.correction_count,
+                      source_sha256=excluded.source_sha256""",
+                      (retrieved_on, market, year, month,
+                       group["provider_report_date"] if group else parsed["provider_report_date"],
+                       len(ids), stats["valid_count"], int(new_count or 0),
+                       int(correction_count or 0), parsed["sha256"]))
                 conn.commit()
+
             market_results[market] = {
                 "status": "PASS", "period": parsed["period"],
-                "prior_period": parsed["prior_period"],
-                "valid_count": parsed["valid_count"],
-                "prior_valid_count": len(parsed["prior_rows"]),
-                "new_filing_count": int(new_count or 0),
-                "current_correction_count": correction_by_period.get(
-                    (current_year, current_month), 0),
-                "prior_correction_count": correction_by_period.get((prior_year, prior_month), 0),
-                "provider_report_date": parsed.get("provider_report_date"),
+                "periods": parsed["periods"],
+                "valid_count": len(market_symbol_sets[market]),
+                "new_filing_count": sum(len(x["new"]) for x in period_stats.values()),
+                "correction_count": sum(len(x["corrected"]) for x in period_stats.values()),
+                "provider_report_date": parsed["provider_report_date"],
                 "source_sha256": parsed["sha256"],
             }
         except Exception as exc:
-            market_results[market] = {"status": "FAIL",
-                                      "reason": getattr(exc, "args", ["source_failure"])[0]
-                                      if isinstance(exc, MopsRevenueError) else "source_failure"}
+            market_results[market] = {
+                "status": "FAIL",
+                "reason": getattr(exc, "args", ["source_failure"])[0]
+                if isinstance(exc, MopsRevenueError) else "source_failure",
+            }
     statuses = [item["status"] for item in market_results.values()]
     coverage = summarize_f10_market_coverage(market_symbol_sets["sii"],
                                                market_symbol_sets["otc"], ids)
@@ -353,7 +551,6 @@ def update_from_open_data(db_path: str | Path, symbols: Iterable[str], *,
             ("PARTIAL" if "PASS" in statuses else "FAIL"),
             "source": "MOPS_T21_OPEN_DATA", "retrieved_on": retrieved_on,
             "markets": market_results, "f10_coverage": coverage}
-
 
 def _fetch_open_data_csv(url: str, *, timeout: float = 20) -> bytes:
     request = Request(url, headers={"User-Agent": "stock-alert-month-revenue-open-data/1.0",
@@ -576,8 +773,8 @@ def merge_market_month(db_path: str | Path, parsed: Mapping, *,
                 "SELECT revenue,source FROM stock_month_revenue WHERE stock_id=? AND revenue_year=? AND revenue_month=?",
                 (row["stock_id"], year, month),
             ).fetchone()
-            if (existing and str(existing[1]).startswith("MOPS_T21_")
-                    and str(existing[1]) != source_name
+            stored_market = _source_market(str(existing[1])) if existing else None
+            if (stored_market and stored_market != market
                     and int(existing[0]) != int(row["revenue"])):
                 raise MopsRevenueError("cross_market_month_conflict")
             row["source"] = source_name
