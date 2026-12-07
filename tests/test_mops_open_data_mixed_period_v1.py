@@ -162,6 +162,8 @@ class MixedMonthOpenDataTests(unittest.TestCase):
                 )
 
             self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["markets"]["sii"]["current_correction_count"], 1)
+            self.assertEqual(result["markets"]["sii"]["prior_correction_count"], 0)
             row = {(r["stock_id"], r["revenue_month"]): r for r in captured}
             self.assertEqual(row[("2330", 11)]["first_observed_date"], "2026-12-07")
             self.assertIsNone(row[("2454", 10)]["first_observed_date"])
