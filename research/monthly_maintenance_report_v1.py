@@ -1,7 +1,7 @@
 """Single, bounded after-hours maintenance coordinator for chip + revenue.
 
-Research-only; nothing imports this from the production worker. Each data
-module is attempted independently, then one summary FLEX is attempted once.
+Loaded only through the existing worker maintenance loop when opt-in is enabled.
+Each data module is attempted independently, then one summary FLEX is attempted.
 """
 from __future__ import annotations
 
