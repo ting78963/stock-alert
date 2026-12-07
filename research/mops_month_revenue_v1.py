@@ -517,14 +517,17 @@ def _reserve_archive_request(conn: sqlite3.Connection, market: str, period: str,
 
 
 def fetch_archive_csv(market: str, period: str, *, timeout: float = 20,
+                      max_bytes: int = 16 * 1024 * 1024,
                       permission_confirmed: bool = False, opener=urlopen) -> tuple[bytes, str]:
+    if not isinstance(max_bytes, int) or max_bytes < 1:
+        raise MopsRevenueError("invalid_archive_size_limit")
     url = archive_csv_url(market, period, permission_confirmed=permission_confirmed)
     request = Request(url, headers={"User-Agent": "stock-alert-month-revenue/1.0",
                                    "Accept": "text/csv,text/plain,*/*"})
     try:
         with opener(request, timeout=timeout) as response:
             status = int(response.status)
-            payload = response.read()
+            payload = response.read(max_bytes + 1)
     except HTTPError as exc:
         if exc.code in (401, 403, 429):
             raise MopsRevenueError(f"mops_http_{exc.code}") from None
@@ -533,6 +536,8 @@ def fetch_archive_csv(market: str, period: str, *, timeout: float = 20,
         raise MopsRevenueError("mops_transport_error") from None
     if status != 200:
         raise MopsRevenueError("mops_http_error")
+    if len(payload) > max_bytes:
+        raise MopsRevenueError("mops_payload_size_limit")
     if not payload or payload[:64].lstrip().lower().startswith((b"<html", b"<!doctype")):
         raise MopsRevenueError("mops_non_csv_response")
     return payload, url
