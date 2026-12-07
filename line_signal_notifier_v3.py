@@ -419,7 +419,7 @@ def add_market_data_to_flex(flex, event, db_path=None):
                             "color": "#A95561" if is_six else "#ECEDEF",
                             "margin": "lg",
                         })
-                    additions.extend(sections
+                    additions.extend(sections)
                     node[index:index] = additions
                     return True
                 if insert(child):
