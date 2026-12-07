@@ -193,8 +193,6 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
 
         env = os.environ
         token = env.get("SNOWYOWL_GITHUB_TOKEN", "").strip()
-        if not token:
-            return "isolated_configuration_failure"
         repo = env.get("SNOWYOWL_ARTIFACT_REPO", "ting78963/snowyowl-chip-probe-test")
         branch = env.get("SNOWYOWL_ARTIFACT_BRANCH", "main")
         chip_name = env.get("SNOWYOWL_ARTIFACT_NAME", "chip-concentration-latest-v1")
@@ -203,12 +201,20 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
         f10_path = "/var/data/stock-alert/f10_baseline_v1.sqlite3"
         date_value = (now or datetime.now(TPE)).astimezone(TPE).date().isoformat()
 
+        def require_github_token():
+            if not token:
+                # Let the existing bounded maintenance state machine record and
+                # report the isolated failure; never reach an HTTP adapter.
+                raise RuntimeError("github_token_missing")
+
         def chip_update():
+            require_github_token()
             return pull_latest_chip_artifact_and_sync(
                 db_path, f10_path, repo, chip_name, token, date_value,
                 branch=branch, timeout=20)
 
         def revenue_update():
+            require_github_token()
             # Render receives one calculated row per current F10 symbol only.
             # It does not restore, retain, or calculate from the private history DB.
             return pull_latest_revenue_artifact_and_sync(
