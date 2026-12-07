@@ -235,8 +235,9 @@ class MarketFlexTests(TestCase):
         for hint, expected_separator in ((None, "#ECEDEF"), ("core", "#ECEDEF"),
                                          ("six_advantage", "#A95561")):
             with self.subTest(hint=hint):
-                sections = market_data_sections(
-                    _event(), self.db, six_advantage=(hint == "six_advantage"))
+                with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                    sections = market_data_sections(
+                        _event(), self.db, six_advantage=(hint == "six_advantage"))
                 chip = next(section for section in sections
                             if "籌碼集中度" in _texts(section))
                 revenue = next(section for section in sections
