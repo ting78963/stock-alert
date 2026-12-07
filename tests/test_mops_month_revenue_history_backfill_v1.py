@@ -20,10 +20,10 @@ def csv_row(period: str, stock_id: str, amount: str = "1000") -> bytes:
     year, month = map(int, period.split("-"))
     roc_period = f"{year - 1911}/{month:02d}"
     return (
-        "�X�����,1151207\n"
-        "��Ʀ~��,���q�N��,���q�W��,��~���J-�����禬,��~���J-�W���禬,"
-        "��~���J-�h�~�����禬,��~���J-�W�����W��(%),��~���J-�h�~�P��W��(%)\n"
-        f"{roc_period},{stock_id},���q,{amount},900,800,11.1,25.0\n"
+        "出表日期,1151207\n"
+        "資料年月,公司代號,公司名稱,營業收入-當月營收,營業收入-上月營收,"
+        "營業收入-去年當月營收,營業收入-上月比較增減(%),營業收入-去年同月增減(%)\n"
+        f"{roc_period},{stock_id},公司,{amount},900,800,11.1,25.0\n"
     ).encode("cp950")
 
 
@@ -55,15 +55,15 @@ class MopsHistoricalBackfillTests(unittest.TestCase):
             parse_archive_market_month(csv_row("2013-02", "2330"), period="2013-01",
                                        market="sii", retrieved_on="2026-12-07",
                                        source_url="fixture")
-        empty = "��Ʀ~��,���q�N��,���q�W��,��~���J-�����禬\n".encode()
+        empty = "資料年月,公司代號,公司名稱,營業收入-當月營收\n".encode()
         with self.assertRaisesRegex(MopsRevenueError, "archive_market_period_empty"):
             parse_archive_market_month(empty, period="2013-01", market="sii",
                                        retrieved_on="2026-12-07", source_url="fixture")
         duplicate = (
-            "��Ʀ~��,���q�N��,���q�W��,��~���J-�����禬,��~���J-�W���禬,"
-            "��~���J-�h�~�����禬,��~���J-�W�����W��(%),��~���J-�h�~�P��W��(%)\n"
-            "102/01,2330,���q,1000,900,800,11.1,25.0\n"
-            "102/01,2330,���q,1000,900,800,11.1,25.0\n"
+            "資料年月,公司代號,公司名稱,營業收入-當月營收,營業收入-上月營收,"
+            "營業收入-去年當月營收,營業收入-上月比較增減(%),營業收入-去年同月增減(%)\n"
+            "102/01,2330,公司,1000,900,800,11.1,25.0\n"
+            "102/01,2330,公司,1000,900,800,11.1,25.0\n"
         ).encode("cp950")
         with self.assertRaisesRegex(MopsRevenueError, "duplicate_stock_period"):
             parse_archive_market_month(duplicate, period="2013-01", market="sii",

@@ -67,10 +67,10 @@ def _source_symbols(raw: bytes | str, period: str) -> list[str]:
     wanted = normalize_period(period)
     for row in reader:
         normalized = [str(cell).strip().lstrip("\ufeff") for cell in row]
-        if "���q�N��" in normalized and "��Ʀ~��" in normalized:
+        if "公司代號" in normalized and "資料年月" in normalized:
             header = normalized
-            symbol_index = normalized.index("���q�N��")
-            period_index = normalized.index("��Ʀ~��")
+            symbol_index = normalized.index("公司代號")
+            period_index = normalized.index("資料年月")
             continue
         if header is None or not row:
             continue
