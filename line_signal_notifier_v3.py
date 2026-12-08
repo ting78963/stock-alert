@@ -80,7 +80,7 @@ def build_flex(e):
     ]
     source=str(e.get("recognition_source") or "").strip()
     if source:contents.append({"type":"text","text":f"辨識來源：{source}","size":"sm","color":C_MUTED,"margin":"sm","wrap":True})
-    if cls=="P1":contents.append({"type":"text","contents":[{"type":"span","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD},{"type":"span","text":"（漲幅非獲利）","size":"xxs","weight":"regular","color":C_MUTED}],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
+    if cls=="P1":contents.append({"type":"text","contents":[{"type":"span","text":spec["daytrade"],"size":"xs","weight":"bold","color":C_GOLD},{"type":"span","text":"（漲幅非獲利）","size":"10px","weight":"regular","color":C_MUTED}],"size":"xs","weight":"bold","color":C_GOLD,"margin":"md","wrap":False})
     contents += [
       {"type":"text","text":spec["desc"],"size":"xs","color":"#676C75","wrap":False,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
