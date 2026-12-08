@@ -1,0 +1,76 @@
+name: VCP and maintenance Linux parity
+on:
+  push:
+    branches:
+      - codex/vcp-intraday-trigger-v1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install project test dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run focused VCP, F15 and maintenance tests
+        run: >-
+          python -m unittest
+          tests.test_monthly_maintenance_retry_report
+          tests.test_f15_eod_completed_loop
+          tests.test_f15_trajectory_lazy_engine
+          tests.test_f15_zero_signal_restart
+          tests.test_f15_vcp_events
+          tests.test_vcp_independent_handoff
+          tests.test_vcp_intraday_trigger
+          test_a_vcp_flex_v1
+          test_vcp_eod_watchlist
+      - name: Compare full test suite against unmodified base
+        env:
+          BASE_SHA: 3564aae9cb15ef1e0c67a02fc1ba6ee1683dda32
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
+        run: |
+          set +e
+          python -m unittest discover -s tests > "$RUNNER_TEMP/candidate-tests.log" 2>&1
+          candidate_exit=$?
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          (cd "$RUNNER_TEMP/base" && python -m unittest discover -s tests > "$RUNNER_TEMP/base-tests.log" 2>&1)
+          base_exit=$?
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def report(name):
+              text = (root / f"{name}-tests.log").read_text(errors="replace")
+              cases = set(re.findall(r"^(?:FAIL|ERROR):\s+([^\s(]+)", text, re.M))
+              ran = re.findall(r"Ran\s+(\d+)\s+tests?", text)
+              return (ran[-1] if ran else "0"), cases, text[-1200:]
+          base_n, base_bad, base_tail = report("base")
+          cand_n, cand_bad, cand_tail = report("candidate")
+          added = sorted(cand_bad - base_bad)
+          removed = sorted(base_bad - cand_bad)
+          print(f"BASELINE ran={base_n} failures_or_errors={len(base_bad)}")
+          print(f"CANDIDATE ran={cand_n} failures_or_errors={len(cand_bad)}")
+          print(f"NEW_FAILURES={added}")
+          print(f"RESOLVED_FAILURES={removed}")
+          if base_n == "0" or cand_n == "0":
+              print("BASELINE_TAIL=" + base_tail)
+              print("CANDIDATE_TAIL=" + cand_tail)
+              raise SystemExit("Could not parse one or both full-suite results")
+          if added:
+              raise SystemExit("Candidate introduced full-suite failures")
+          PY
+          compare_exit=$?
+          if [ "$candidate_exit" -ne 0 ] && [ "$base_exit" -eq 0 ]; then
+            echo "Candidate full suite failed while baseline passed"
+            exit 1
+          fi
+          exit "$compare_exit"
