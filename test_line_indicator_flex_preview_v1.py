@@ -77,6 +77,10 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(top["backgroundColor"], "#801B2B")
         self.assertEqual(bottom["backgroundColor"], "#FFFFFF")
         self.assertTrue(any(
+            node.get("type") == "text"
+            and str(node.get("text", "")).startswith("歷史回測區間")
+            for node in bottom["contents"]))
+        self.assertTrue(any(
             node.get("type") == "box" and any(
                 child.get("type") == "box"
                 and child.get("contents")

@@ -214,7 +214,7 @@ class MarketFlexTests(TestCase):
                 final = add_market_data_to_flex(styled, _event(), self.db)
             texts = _texts(final)
             self.assertLess(texts.index("20MA✦ 今日站上"), texts.index("籌碼集中度"))
-            self.assertLess(texts.index("12/04"), texts.index("量化趨勢辨識"))
+            self.assertLess(texts.index("12/04 資料"), texts.index("量化趨勢辨識"))
             bubble_bytes = len(json.dumps(
                 final["contents"], ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8"))

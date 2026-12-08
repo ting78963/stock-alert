@@ -104,7 +104,7 @@ def _split_core_card(flex):
     contents=card_body["contents"]
     heading_index=next((i for i,node in enumerate(contents)
                         if node.get("type")=="text"
-                        and node.get("text")=="歷史回測區間"),None)
+                        and str(node.get("text", "")).startswith("歷史回測區間")),None)
     stats_index=next((i for i,node in enumerate(contents)
                       if node.get("type")=="box" and node.get("layout")=="horizontal"
                       and any(child.get("type")=="box" and child.get("contents")
@@ -113,10 +113,12 @@ def _split_core_card(flex):
     explanation_index=next((i for i,node in enumerate(contents)
                             if node.get("type")=="text"
                             and node.get("text")=="最大延伸為15日內歷史樣本最大幅度之平均值"),None)
-    if heading_index is None or stats_index is None or explanation_index is None:
+    if heading_index is None or stats_index is None:
         raise ValueError("existing history statistics section not found")
-    if not heading_index < stats_index < explanation_index:
+    if heading_index >= stats_index:
         raise ValueError("history statistics section order is invalid")
+    if explanation_index is not None and stats_index >= explanation_index:
+        raise ValueError("history statistics explanation order is invalid")
     upper,lower=contents[:heading_index],contents[heading_index:]
     top={"type":"box","layout":"vertical","backgroundColor":WINE,
          "paddingAll":"xl","contents":upper}
