@@ -10,11 +10,11 @@ Dynamic:
 - signal_class
 - recognition_time
 
-Locked card copy/statistics:
-P1 | 當沖首選 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 當沖 +1% 勝率 66.8%
-A  | 穩定延伸 | +10% | 約4日 | 7日內 | 約+17%
-B  | 高延伸   | +15% | 約4日 | 8日內 | 約+23%
-C  | 高爆發・高回吐 | +20% | 約5日 | 10日內 | 約+21%
+Locked card statistics (presentation labels only):
+P1 | 日內動能型 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 日內歷史統計 +1%｜66.8%
+A  | 穩定延伸型 | +10% | 約4日 | 7日內 | 約+17%
+B  | 動能延伸型 | +15% | 約4日 | 8日內 | 約+23%
+C  | 爆發波動型 | +20% | 約5日 | 10日內 | 約+21%
 
 Default = DRY RUN. Use --send only after preview is confirmed.
 """
@@ -33,10 +33,10 @@ C_GOLD = "#D9A400"
 C_WHITE = "#FFFFFF"
 
 CARD = {
-    "P1": {"title":"當沖首選","desc":"當沖優勢明顯，未達標仍具後續延伸性。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖 +1% 勝率 66.8%"},
-    "A": {"title":"穩定延伸","desc":"走勢相對穩定，具延伸性，適合中短期持有。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
-    "B": {"title":"高延伸","desc":"具較強延伸動能，趨勢持續性佳。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
-    "C": {"title":"高爆發・高回吐","desc":"前段爆發力強，但獲利回吐也相對較大，適合積極操作。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
+    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本呈現延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 日內歷史統計 +1%｜66.8%"},
+    "A": {"title":"穩定延伸型","desc":"歷史樣本呈現穩定量價與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
+    "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強量價動能與價格延伸。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
+    "C": {"title":"爆發波動型","desc":"歷史樣本前段動能集中，波動及回撤較大。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
 }
 def stop(msg):
     print("\n"+"="*110); print("NOTIFIER AUDIT FAILED -> STOP -> NO LINE SEND"); print("="*110); print(msg); raise SystemExit(2)
@@ -74,21 +74,23 @@ def stat_cell(label,value,flex=1):
 def build_flex(e):
     cls=e["signal_class"];spec=CARD[cls];name,sid=stock_display(e);recog=str(e["recognition_time"])[:5]
     contents=[
-      {"type":"box","layout":"horizontal","alignItems":"center","contents":[{"type":"text","text":"↗","size":"lg","color":C_RED,"weight":"bold","flex":0},{"type":"text","text":"BUY SIGNAL","size":"xs","color":C_RED,"weight":"bold","margin":"sm","flex":0},{"type":"separator","margin":"md","color":C_BORDER},{"type":"text","text":"趨勢確認","size":"xs","color":C_MUTED,"margin":"md","flex":0}]},
+      {"type":"box","layout":"horizontal","alignItems":"center","contents":[{"type":"text","text":"↗","size":"lg","color":C_RED,"weight":"bold","flex":0},{"type":"text","text":"TREND SIGNAL","size":"xs","color":C_RED,"weight":"bold","margin":"sm","flex":0},{"type":"separator","margin":"md","color":C_BORDER},{"type":"text","text":"趨勢辨識","size":"xs","color":C_MUTED,"margin":"md","flex":0}]},
       {"type":"text","text":name,"size":"xxl","weight":"bold","color":C_TEXT,"margin":"xl"},{"type":"text","text":sid,"size":"sm","color":C_MUTED,"margin":"xs"},
       {"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[{"type":"text","text":cls,"size":"xl","weight":"bold","color":C_RED,"flex":0},{"type":"separator","margin":"md","color":C_RED},{"type":"text","text":spec["title"],"size":"md","weight":"bold","color":C_RED,"margin":"md","flex":0}]}
     ]
     source=str(e.get("recognition_source") or "").strip()
     if source:contents.append({"type":"text","text":f"辨識來源：{source}","size":"sm","color":C_MUTED,"margin":"sm","wrap":True})
-    if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
+    if cls=="P1":contents.append({"type":"text","contents":[{"type":"span","text":spec["daytrade"],"size":"xs","weight":"bold","color":C_GOLD},{"type":"span","text":"（漲幅非獲利）","size":"10px","weight":"regular","color":C_MUTED}],"size":"xs","weight":"bold","color":C_GOLD,"margin":"md","wrap":False})
     contents += [
-      {"type":"text","text":spec["desc"],"size":"sm","color":"#676C75","wrap":True,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("目標漲幅",spec["target"],5),stat_cell("常見達標",spec["common"],5),stat_cell("多數達標",spec["majority"],5),stat_cell("15日最大延伸",spec["extension"],7)]},
-      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"▲   立即買進","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
-      {"type":"text","text":f"◷  趨勢已成立  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
-      {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・僅供參考","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"Trade Smart | Your Edge","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
+      {"type":"text","text":spec["desc"],"size":"xs","color":"#676C75","wrap":False,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
+      {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
+      {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("常見天數",spec["common"],5),stat_cell("多數天數",spec["majority"],5),stat_cell("最大延伸",spec["extension"],7)]},
+      {"type":"text","text":"最大延伸為15日內歷史樣本最大幅度之平均值","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
+      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"量化趨勢辨識","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
+      {"type":"text","text":f"◷  辨識時間  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
+      {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・非交易建議","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"歷史統計不代表未來表現","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
     ]
-    return {"type":"flex","altText":f"BUY SIGNAL｜{name} {sid}｜{cls} {spec['title']}｜立即買進"[:400],"contents":{"type":"bubble","size":"mega","body":{"type":"box","layout":"vertical","paddingAll":"xl","contents":contents}}}
+    return {"type":"flex","altText":f"TREND SIGNAL｜{name} {sid}｜{cls} {spec['title']}｜量化趨勢辨識"[:400],"contents":{"type":"bubble","size":"mega","body":{"type":"box","layout":"vertical","paddingAll":"xl","contents":contents}}}
 def retry_key(e):
     # Stable signal identity: late discovery/replay must not create a new LINE retry key.
     raw=f"{e['date']}|{e['stock_id']}|{e['signal_class']}|{e['recognition_time']}"
@@ -108,6 +110,368 @@ def send(e,flex):
     except Exception as ex:stop(f"LINE request failed: {ex!r}")
     if status!=200:stop(f"Unexpected LINE status {status}: {payload[:500]}")
     return status
+
+def _market_display_value(value):
+    """Return a finite percentage string; NULL/invalid values stay absent."""
+    import math
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return f"{number:+.2f}%"
+
+
+def _market_latest_completed_day(as_of_day):
+    """Return the locally covered latest completed TAIEX day before signal day.
+
+    This is read-only and never calls Fugle. A stale/missing coverage cursor
+    makes chip data unavailable instead of letting an older row look current.
+    """
+    import json
+    from datetime import date, timedelta
+    path = Path(os.environ.get(
+        "TAIEX_HISTORY_PATH",
+        "/var/data/stock-alert/market_data/taiex_daily.json"))
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload.get("schema") != "taiex_daily_v1":
+            return None
+        covered = date.fromisoformat(str(payload.get("covered_through") or ""))
+        signal_day = date.fromisoformat(as_of_day)
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            return None
+        completed = [
+            date.fromisoformat(str(row.get("date")))
+            for row in rows if isinstance(row, dict)
+            and str(row.get("date", "")) < signal_day.isoformat()
+        ]
+        if not completed:
+            return None
+        latest = max(completed)
+        if covered < latest:
+            return None
+        # A Friday cursor is still current on Monday when the intervening
+        # calendar days are only the weekend. Weekday holidays remain UNKNOWN
+        # unless the store's coverage cursor has advanced across them.
+        required_through = signal_day - timedelta(days=1)
+        if covered < required_through:
+            gap = (required_through - covered).days
+            if gap > 2 or any(
+                (covered + timedelta(days=offset)).weekday() < 5
+                for offset in range(1, gap + 1)
+            ):
+                return None
+        return latest.isoformat()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _market_text(value, *, six_advantage=False):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        import math
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    if six_advantage:
+        color = "#FFFFFF"
+    else:
+        color = "#B4232C" if number > 0 else "#16804A" if number < 0 else C_MUTED
+    return f"{number:+.2f}%", color
+
+
+def _market_empty_cell():
+    return {"type": "box", "layout": "horizontal", "flex": 1,
+            "justifyContent": "center", "alignItems": "center",
+            "contents": [{"type": "filler"}]}
+
+
+def _market_value_cell(label, value, *, flex=1, six_advantage=False):
+    rendered = _market_text(value, six_advantage=six_advantage)
+    if rendered is None:
+        return None
+    value_text, color = rendered
+    label_color = "#DDB3BB" if six_advantage else C_MUTED
+    return {
+        "type": "box", "layout": "horizontal", "flex": flex,
+        "justifyContent": "center", "alignItems": "center", "spacing": "xs",
+        "contents": [
+            {"type": "text", "text": label, "size": "xxs", "color": label_color,
+             "weight": "regular", "wrap": False, "flex": 0},
+            {"type": "text", "text": value_text, "size": "xs", "color": color,
+             "weight": "regular", "wrap": False, "flex": 0},
+        ],
+    }
+
+
+def _concentration_direction(values, *, six_advantage=False):
+    """Classify strictly ordered 1/3/5-day concentration values for display only."""
+    import math
+    if not isinstance(values, (list, tuple)) or len(values) != 3:
+        return None
+    numbers = []
+    for value in values:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(number):
+            return None
+        numbers.append(number)
+    one_day, three_day, five_day = numbers
+    if one_day > three_day > five_day:
+        label = "遽增 🔥" if one_day - five_day >= 10 else "遞增 ↗"
+        return label, "#FFFFFF" if six_advantage else "#B4232C"
+    if one_day < three_day < five_day:
+        label = "遽減 ❗" if five_day - one_day >= 10 else "遞減 ↘"
+        return label, "#FFFFFF" if six_advantage else "#16804A"
+    return None
+
+
+def market_data_sections(event, db_path=None, *, six_advantage=False):
+    """Build compact optional chip/revenue sections from latest-only SQLite."""
+    import re
+    import sqlite3
+    from datetime import date
+    if db_path is None:
+        db_path = os.environ.get(
+            "SHARED_HISTORY_DB",
+            "/var/data/stock-alert/shared_history_stage_v1.sqlite3")
+    path = Path(db_path)
+    if not path.is_file():
+        return []
+    stock_id = str(event.get("stock_id") or "").strip()
+    if stock_id.isdigit():
+        stock_id = stock_id.zfill(4)
+    try:
+        as_of = date.fromisoformat(str(event.get("date") or "")[:10]).isoformat()
+    except (TypeError, ValueError):
+        return []
+    sections = []
+    title_color = "#FFFFFF" if six_advantage else "#555B63"
+    aux_color = "#DDB3BB" if six_advantage else C_MUTED
+    chip_added = False
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
+            try:
+                row = conn.execute(
+                    "SELECT trade_date, concentration_1d, concentration_3d, concentration_5d "
+                    "FROM chip_concentration_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            expected_chip_day = _market_latest_completed_day(as_of)
+            if row and expected_chip_day:
+                try:
+                    chip_day = date.fromisoformat(str(row[0])).isoformat()
+                except (TypeError, ValueError):
+                    chip_day = None
+                if chip_day == expected_chip_day:
+                    direction = _concentration_direction(
+                        row[1:4], six_advantage=six_advantage)
+                    value_cells = [
+                        _market_value_cell(label, value, six_advantage=six_advantage)
+                        for label, value in zip(("1日", "3日", "5日"), row[1:4])
+                    ]
+                    if any(cell is not None for cell in value_cells):
+                        cells = [cell if cell is not None else _market_empty_cell()
+                                 for cell in value_cells]
+                        title_group_contents = [{
+                            "type": "text", "text": "籌碼集中度",
+                            "size": "sm", "weight": "regular", "color": title_color,
+                            "flex": 0, "wrap": False,
+                        }]
+                        if direction:
+                            title_group_contents.append({
+                                "type": "text", "text": direction[0],
+                                "size": "xs", "weight": "regular", "color": direction[1],
+                                "flex": 0, "wrap": False,
+                            })
+                        sections.append({
+                            "type": "box", "layout": "vertical", "spacing": "xs",
+                            "margin": "sm",
+                            "contents": [
+                                {"type": "box", "layout": "horizontal",
+                                 "justifyContent": "space-between", "alignItems": "center",
+                                 "contents": [
+                                     {"type": "box", "layout": "horizontal", "flex": 0,
+                                      "spacing": "sm", "alignItems": "center",
+                                      "contents": title_group_contents},
+                                     {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d") + " 資料",
+                                      "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
+                                      "flex": 0, "wrap": False},
+                                 ]},
+                                {"type": "box", "layout": "horizontal", "spacing": "xs",
+                                 "contents": cells},
+                            ],
+                        })
+                        chip_added = True
+
+            try:
+                row = conn.execute(
+                    "SELECT revenue_period, yoy_pct, mom_pct, months_high, "
+                    "high_since_2013, first_observed_date, data_updated_date "
+                    "FROM stock_month_revenue_latest WHERE stock_id=?", (stock_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                row = None
+            if row:
+                period, yoy, mom, months_high, high_since, first_seen, updated = row
+                try:
+                    if date.fromisoformat(str(updated)).isoformat() > as_of:
+                        return sections
+                except (TypeError, ValueError):
+                    return sections
+                if not isinstance(period, str) or not re.fullmatch(r"\d{4}-\d{2}", period):
+                    period = None
+                if period:
+                    try:
+                        year, month = (int(part) for part in period.split("-", 1))
+                        as_of_date = date.fromisoformat(as_of)
+                        if (year < 2013 or not 1 <= month <= 12
+                                or year * 12 + month - 1 >
+                                as_of_date.year * 12 + as_of_date.month - 1):
+                            period = None
+                    except (TypeError, ValueError):
+                        period = None
+                if period:
+                    try:
+                        observed = date.fromisoformat(str(first_seen))
+                        if observed.isoformat() > as_of:
+                            observed = None
+                    except (TypeError, ValueError):
+                        observed = None
+                    header_contents = [
+                        {"type": "text", "text": f"{int(period[5:])}月營收",
+                         "size": "sm", "weight": "regular", "color": title_color,
+                         "flex": 1, "wrap": False}
+                    ]
+                    if observed:
+                        header_contents.append({
+                            "type": "text", "text": observed.strftime("%m/%d") + " 取得",
+                            "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
+                            "flex": 0, "wrap": False,
+                        })
+                    revenue_contents = [{
+                        "type": "box", "layout": "horizontal",
+                        "justifyContent": "space-between", "alignItems": "center",
+                        "contents": header_contents,
+                    }]
+                    high_labels = []
+                    if isinstance(months_high, int) and not isinstance(months_high, bool) and months_high > 0:
+                        high_labels.append(f"🔥 {months_high}個月新高")
+                    if high_since in (1, True):
+                        high_labels.append("2013年以來新高")
+                    if high_labels:
+                        revenue_contents.append({
+                            "type": "text", "text": "｜".join(high_labels),
+                            "size": "xs", "weight": "regular",
+                            "color": "#FFE1B3" if six_advantage else "#D68A39",
+                            "wrap": True, "margin": "xs",
+                        })
+                    yoy_cell = _market_value_cell("YoY", yoy, six_advantage=six_advantage)
+                    mom_cell = _market_value_cell("MoM", mom, six_advantage=six_advantage)
+                    if yoy_cell is not None or mom_cell is not None:
+                        revenue_contents.append({
+                            "type": "box", "layout": "horizontal", "spacing": "xs",
+                            "margin": "xs", "contents": [
+                                yoy_cell if yoy_cell is not None else _market_empty_cell(),
+                                mom_cell if mom_cell is not None else _market_empty_cell(),
+                                _market_empty_cell(),
+                            ],
+                        })
+                    sections.append({
+                        "type": "box", "layout": "vertical", "spacing": "xs",
+                        "margin": "lg" if chip_added else "sm", "contents": revenue_contents,
+                    })
+    except (OSError, sqlite3.Error, ValueError):
+        return sections
+    return sections
+
+
+def market_data_lines(event, db_path=None):
+    """Compatibility helper returning display text; never exposes Day N."""
+    result = []
+    for section in market_data_sections(event, db_path):
+        def visit(node):
+            if isinstance(node, dict):
+                if node.get("type") == "text":
+                    result.append(node["text"])
+                for key, value in node.items():
+                    if key != "text":
+                        visit(value)
+            elif isinstance(node, list):
+                for value in node:
+                    visit(value)
+        visit(section)
+    return result
+
+
+def add_market_data_to_flex(flex, event, db_path=None):
+    """Insert optional chip/revenue rows before the existing trend action."""
+    is_six = flex.get("contents", {}).get("body", {}).get("backgroundColor") == "#801B2B"
+    sections = market_data_sections(event, db_path, six_advantage=is_six)
+    if not sections:
+        return flex
+
+
+    def contains_text(node, expected):
+        if isinstance(node, dict):
+            if node.get("type") == "text" and node.get("text") == expected:
+                return True
+            return any(contains_text(value, expected) for key, value in node.items()
+                       if key != "text")
+        if isinstance(node, list):
+            return any(contains_text(value, expected) for value in node)
+        return False
+
+    has_chip = any(contains_text(section, "籌碼集中度") for section in sections)
+
+    def is_buy_action_box(node):
+        if not isinstance(node, dict) or node.get("type") != "box":
+            return False
+        return any(
+            isinstance(child, dict) and child.get("type") == "text"
+            and "量化趨勢辨識" in str(child.get("text", ""))
+            for child in node.get("contents", [])
+        )
+
+    def insert(node):
+        if isinstance(node, list):
+            for index, child in enumerate(node):
+                if is_buy_action_box(child):
+                    additions = []
+                    if has_chip:
+                        additions.append({
+                            "type": "separator",
+                            "color": "#A95561" if is_six else "#ECEDEF",
+                            "margin": "lg",
+                        })
+                    additions.extend(sections)
+                    node[index:index] = additions
+                    return True
+                if insert(child):
+                    return True
+        elif isinstance(node, dict):
+            return insert(node.get("contents"))
+        return False
+
+    if not insert(flex.get("contents", {}).get("body", {}).get("contents")):
+        return flex
+    return flex
+
+
 def main():
     ap=argparse.ArgumentParser();ap.add_argument("event");ap.add_argument("--send",action="store_true");ap.add_argument("--preview-json",action="store_true");ap.add_argument("--stock-name",default="");ap.add_argument("--flex-migration",action="store_true");a=ap.parse_args()
     path=Path(a.event)
@@ -147,6 +511,10 @@ def main():
             if isinstance(indicators.get("quality"),dict):
                 quality_snapshot=indicators["quality"]
         flex=enriched_flex
+        try:
+            flex=add_market_data_to_flex(flex,e)
+        except Exception as exc:
+            print(f"[LINE MARKET DATA SKIP] {e['stock_id']} {type(exc).__name__}",flush=True)
     except Exception as exc:
         print(f"[LINE INDICATOR SKIP] {e['stock_id']} {type(exc).__name__}: {exc}",flush=True)
         # Keep the original card and persist only a non-sensitive failure class.

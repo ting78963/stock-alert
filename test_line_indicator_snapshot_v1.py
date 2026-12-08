@@ -61,7 +61,7 @@ class SnapshotTests(unittest.TestCase):
             base=build_flex(event)
             card=enrich_preview(base,indicators)
             self.assertIn("OSC",str(card))
-            self.assertIn("立即買進",str(card))
+            self.assertIn("量化趨勢辨識",str(card))
             self.assertEqual(len(card["contents"]["body"]["contents"]),len(base["contents"]["body"]["contents"])+1)
 
 if __name__ == "__main__":

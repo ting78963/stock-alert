@@ -105,7 +105,7 @@ class QualityFlexStyleTests(unittest.TestCase):
         self.assertNotEqual(styled["contents"]["body"].get("backgroundColor"), "#801B2B")
         self.assertIn("🔥 強勢買進訊號 🔥", texts(styled))
 
-    def test_four_core_split_starts_at_original_statistics_section(self):
+    def test_four_core_split_moves_history_heading_and_stats_into_white_section(self):
         base = build_flex(event())
         indicators = rich_indicators("core")
         styled = enrich_preview(base, indicators)
@@ -115,19 +115,18 @@ class QualityFlexStyleTests(unittest.TestCase):
         top, bottom = body["contents"]
         self.assertEqual(top["backgroundColor"], "#801B2B")
         self.assertEqual(bottom["backgroundColor"], "#FFFFFF")
+        self.assertEqual(top["paddingBottom"], "md")
+        self.assertEqual(bottom["paddingTop"], "md")
+        self.assertEqual(top["contents"][-1].get("text"),
+                         "歷史樣本呈現穩定量價與循序延伸特徵。")
+        self.assertFalse(any(node.get("type") == "separator"
+                             for node in top["contents"][-2:]))
 
-        expected = main_reference(base, indicators)
-        expected_body = expected["contents"]["body"]["contents"]
-        stats_index = next(i for i, node in enumerate(expected_body)
-                           if node.get("type") == "box" and node.get("layout") == "horizontal"
-                           and any(child.get("type") == "box" and child.get("contents")
-                                   and child["contents"][0].get("text") == "目標漲幅"
-                                   for child in node.get("contents", [])))
-        expected_top = {"type": "box", "backgroundColor": "#801B2B",
-                        "contents": copy.deepcopy(expected_body[:stats_index])}
-        main_wine_palette(expected_top)
-        self.assertEqual(top["contents"], expected_top["contents"])
-        self.assertEqual(bottom["contents"], expected_body[stats_index:])
+        top_texts, bottom_texts = texts(top), texts(bottom)
+        self.assertNotIn("歷史回測區間", top_texts)
+        self.assertEqual(bottom_texts.count("歷史回測區間"), 1)
+        self.assertLess(bottom_texts.index("歷史回測區間"), bottom_texts.index("統計基準"))
+        self.assertIn("最大延伸為15日內歷史樣本最大幅度之平均值", bottom_texts)
 
         expected_texts = (
             "OSC +0.08 ▲（盤中估算）", "週KD✦ 黃金交叉",
@@ -155,6 +154,53 @@ class QualityFlexStyleTests(unittest.TestCase):
         self.assertIn("週KD✦ 黃金交叉", texts(styled))
         self.assertIn("5、20MA✦ 黃金交叉 Day1", texts(styled))
         self.assertIn("🔥 強勢買進訊號 🔥", texts(styled))
+
+    def test_history_backtest_heading_and_four_columns(self):
+        card = build_flex(event())
+        body = card["contents"]["body"]
+        nodes = list(walk(body))
+        self.assertNotIn("QUANT TREND DETECTION", [n.get("text") for n in nodes])
+        quant = next(n for n in nodes if n.get("text") == "量化趨勢辨識")
+        self.assertEqual((quant["size"], quant["weight"], quant["align"]), ("md", "bold", "center"))
+        quant_box = next(n for n in nodes if quant in n.get("contents", []))
+        self.assertEqual((quant_box["backgroundColor"], quant_box["cornerRadius"]),
+                         ("#981B25", "lg"))
+        self.assertIn("歷史回測區間", [n.get("text") for n in nodes])
+        self.assertIn("最大延伸為15日內歷史樣本最大幅度之平均值",
+                      [n.get("text") for n in nodes])
+        stat_row = next(
+            n for n in nodes if n.get("type") == "box" and n.get("layout") == "horizontal"
+            and [cell["contents"][0]["text"] for cell in n.get("contents", [])
+                 if cell.get("type") == "box" and cell.get("contents")]
+            == ["統計基準", "常見天數", "多數天數", "最大延伸"]
+        )
+        self.assertEqual([cell["contents"][1]["text"] for cell in stat_row["contents"]],
+                         ["+10%", "約4日", "7日內", "約+17%"])
+        self.assertEqual([cell["contents"][0]["size"] for cell in stat_row["contents"]],
+                         ["xxs"] * 4)
+        self.assertEqual([cell["contents"][1]["size"] for cell in stat_row["contents"]],
+                         ["sm"] * 4)
+
+    def test_category_descriptions_are_compact_single_line_xs(self):
+        expected = {
+            "P1": "日內量價動能明顯，歷史樣本呈現延伸特徵。",
+            "A": "歷史樣本呈現穩定量價與循序延伸特徵。",
+            "B": "歷史樣本呈現較強量價動能與價格延伸。",
+            "C": "歷史樣本前段動能集中，波動及回撤較大。",
+        }
+        for category, description in expected.items():
+            with self.subTest(category=category):
+                card_event = event()
+                card_event["signal_class"] = category
+                description_node = next(
+                    node for node in walk(build_flex(card_event))
+                    if node.get("type") == "text" and node.get("text") == description
+                )
+                self.assertEqual(description_node["size"], "xs")
+                self.assertFalse(description_node["wrap"])
+                self.assertEqual(description_node["color"], "#676C75")
+                self.assertNotIn("…", description_node["text"])
+                self.assertNotIn("...", description_node["text"])
 
     def test_unknown_quality_keeps_unmodified_main_card(self):
         base = build_flex(event())
