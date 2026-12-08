@@ -148,7 +148,7 @@ class MarketFlexTests(TestCase):
             sections = __import__("line_signal_notifier_v3").market_data_sections(_event(), self.db)
         rendered = _texts(sections)
         self.assertEqual(rendered[:6], [
-            "籌碼集中度", "遽減 ↘", "12/04 資料", "1日", "-7.74%", "3日",
+            "籌碼集中度", "遽減 ❗", "12/04 資料", "1日", "-7.74%", "3日",
         ])
         self.assertIn("5日", rendered)
         self.assertIn("10月營收", rendered)
@@ -161,12 +161,12 @@ class MarketFlexTests(TestCase):
 
     def test_concentration_direction_labels_threshold_and_palette(self):
         cases = (
-            ((20.0, 5.0, 0.0), "遽增 ↗", "#B4232C"),
+            ((20.0, 5.0, 0.0), "遽增 🔥", "#B4232C"),
             ((9.0, 4.0, 0.0), "遞增 ↗", "#B4232C"),
-            ((0.0, 5.0, 20.0), "遽減 ↘", "#16804A"),
+            ((0.0, 5.0, 20.0), "遽減 ❗", "#16804A"),
             ((0.0, 5.0, 9.0), "遞減 ↘", "#16804A"),
-            ((10.0, 5.0, 0.0), "遽增 ↗", "#B4232C"),
-            ((-2.0, -5.0, -12.0), "遽增 ↗", "#B4232C"),
+            ((10.0, 5.0, 0.0), "遽增 🔥", "#B4232C"),
+            ((-2.0, -5.0, -12.0), "遽增 🔥", "#B4232C"),
         )
         for index, (values, label, color) in enumerate(cases):
             with self.subTest(values=values):
@@ -181,12 +181,28 @@ class MarketFlexTests(TestCase):
                     "籌碼集中度", label, "12/04 資料",
                 ])
                 self.assertEqual(len(chip["contents"]), 2)
-                marker = header["contents"][1]
+                self.assertEqual(header["justifyContent"], "space-between")
+                self.assertEqual(len(header["contents"]), 2)
+                title_group, date_node = header["contents"]
+                self.assertEqual(title_group["type"], "box")
+                self.assertEqual(title_group["layout"], "horizontal")
+                self.assertEqual(title_group["flex"], 0)
+                self.assertEqual(title_group["spacing"], "sm")
+                self.assertEqual(
+                    [node["text"] for node in title_group["contents"]],
+                    ["籌碼集中度", label],
+                )
+                self.assertEqual(
+                    [node["flex"] for node in title_group["contents"]], [0, 0]
+                )
+                marker = title_group["contents"][1]
                 self.assertEqual(marker["size"], "xs")
                 self.assertEqual(marker["weight"], "regular")
                 self.assertFalse(marker["wrap"])
                 self.assertEqual(marker["color"], color)
-                self.assertEqual(header["contents"][-1]["text"], "12/04 資料")
+                self.assertEqual(date_node["text"], "12/04 資料")
+                self.assertEqual(date_node["flex"], 0)
+                self.assertEqual(date_node["align"], "end")
 
     def test_concentration_direction_is_white_on_six_advantage_card(self):
         db = self.root / "direction-six.sqlite3"
@@ -196,10 +212,13 @@ class MarketFlexTests(TestCase):
         chip = next(section for section in sections
                     if "籌碼集中度" in _texts(section))
         header = chip["contents"][0]
-        marker = next(node for node in header["contents"]
-                      if node.get("type") == "text" and node.get("text") == "遽增 ↗")
+        title_group, date_node = header["contents"]
+        marker = title_group["contents"][1]
+        self.assertEqual(marker["text"], "遽增 🔥")
         self.assertEqual(marker["color"], "#FFFFFF")
-        self.assertEqual(_texts(header), ["籌碼集中度", "遽增 ↗", "12/04 資料"])
+        self.assertEqual(title_group["spacing"], "sm")
+        self.assertEqual(date_node["text"], "12/04 資料")
+        self.assertEqual(_texts(header), ["籌碼集中度", "遽增 🔥", "12/04 資料"])
 
     def test_invalid_missing_or_nonmonotonic_concentration_has_no_direction(self):
         cases = (
@@ -216,10 +235,20 @@ class MarketFlexTests(TestCase):
                     sections = market_data_sections(_event(), db)
                 chip = next(section for section in sections
                             if "籌碼集中度" in _texts(section))
+                header = chip["contents"][0]
                 self.assertEqual(
-                    _texts(chip["contents"][0]),
+                    _texts(header),
                     ["籌碼集中度", "12/04 資料"],
                 )
+                self.assertEqual(len(header["contents"]), 2)
+                title_group, date_node = header["contents"]
+                self.assertEqual(title_group["layout"], "horizontal")
+                self.assertEqual(title_group["spacing"], "sm")
+                self.assertEqual(
+                    [node["text"] for node in title_group["contents"]],
+                    ["籌碼集中度"],
+                )
+                self.assertEqual(date_node["text"], "12/04 資料")
 
     def test_stale_concentration_has_no_direction_or_section(self):
         stale = self.root / "stale-direction.sqlite3"

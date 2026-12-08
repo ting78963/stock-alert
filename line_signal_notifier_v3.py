@@ -230,10 +230,10 @@ def _concentration_direction(values, *, six_advantage=False):
         numbers.append(number)
     one_day, three_day, five_day = numbers
     if one_day > three_day > five_day:
-        label = "遽增 ↗" if one_day - five_day >= 10 else "遞增 ↗"
+        label = "遽增 🔥" if one_day - five_day >= 10 else "遞增 ↗"
         return label, "#FFFFFF" if six_advantage else "#B4232C"
     if one_day < three_day < five_day:
-        label = "遽減 ↘" if five_day - one_day >= 10 else "遞減 ↘"
+        label = "遽減 ❗" if five_day - one_day >= 10 else "遞減 ↘"
         return label, "#FFFFFF" if six_advantage else "#16804A"
     return None
 
@@ -287,6 +287,17 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                     if any(cell is not None for cell in value_cells):
                         cells = [cell if cell is not None else _market_empty_cell()
                                  for cell in value_cells]
+                        title_group_contents = [{
+                            "type": "text", "text": "籌碼集中度",
+                            "size": "sm", "weight": "regular", "color": title_color,
+                            "flex": 0, "wrap": False,
+                        }]
+                        if direction:
+                            title_group_contents.append({
+                                "type": "text", "text": direction[0],
+                                "size": "xs", "weight": "regular", "color": direction[1],
+                                "flex": 0, "wrap": False,
+                            })
                         sections.append({
                             "type": "box", "layout": "vertical", "spacing": "xs",
                             "margin": "sm",
@@ -294,14 +305,9 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                                 {"type": "box", "layout": "horizontal",
                                  "justifyContent": "space-between", "alignItems": "center",
                                  "contents": [
-                                     {"type": "text", "text": "籌碼集中度",
-                                      "size": "sm", "weight": "regular", "color": title_color,
-                                      "flex": 1, "wrap": False},
-                                     *([{
-                                         "type": "text", "text": direction[0],
-                                         "size": "xs", "weight": "regular", "color": direction[1],
-                                         "align": "end", "flex": 0, "wrap": False,
-                                     }] if direction else []),
+                                     {"type": "box", "layout": "horizontal", "flex": 0,
+                                      "spacing": "sm", "alignItems": "center",
+                                      "contents": title_group_contents},
                                      {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d") + " 資料",
                                       "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
                                       "flex": 0, "wrap": False},
