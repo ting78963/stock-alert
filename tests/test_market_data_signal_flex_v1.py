@@ -159,6 +159,75 @@ class MarketFlexTests(TestCase):
         self.assertIn("+12.30%", rendered)
         self.assertFalse(any("Day" in value for value in rendered))
 
+    def test_concentration_direction_labels_threshold_and_palette(self):
+        cases = (
+            ((20.0, 5.0, 0.0), "遽增 ↗", "#B4232C"),
+            ((9.0, 4.0, 0.0), "遞增 ↗", "#B4232C"),
+            ((0.0, 5.0, 20.0), "遽減 ↘", "#16804A"),
+            ((0.0, 5.0, 9.0), "遞減 ↘", "#16804A"),
+            ((10.0, 5.0, 0.0), "遽增 ↗", "#B4232C"),
+            ((-2.0, -5.0, -12.0), "遽增 ↗", "#B4232C"),
+        )
+        for index, (values, label, color) in enumerate(cases):
+            with self.subTest(values=values):
+                db = self.root / f"direction-{index}.sqlite3"
+                _market_db(db, chip=values)
+                with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                    sections = market_data_sections(_event(), db)
+                chip = next(section for section in sections
+                            if "籌碼集中度" in _texts(section))
+                header = chip["contents"][0]
+                self.assertEqual(_texts(header), [
+                    "籌碼集中度", label, "12/04 資料",
+                ])
+                self.assertEqual(len(chip["contents"]), 2)
+                marker = header["contents"][1]
+                self.assertEqual(marker["size"], "xs")
+                self.assertEqual(marker["weight"], "regular")
+                self.assertFalse(marker["wrap"])
+                self.assertEqual(marker["color"], color)
+                self.assertEqual(header["contents"][-1]["text"], "12/04 資料")
+
+    def test_concentration_direction_is_white_on_six_advantage_card(self):
+        db = self.root / "direction-six.sqlite3"
+        _market_db(db, chip=(20.0, 5.0, 0.0))
+        with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+            sections = market_data_sections(_event(), db, six_advantage=True)
+        chip = next(section for section in sections
+                    if "籌碼集中度" in _texts(section))
+        header = chip["contents"][0]
+        marker = next(node for node in header["contents"]
+                      if node.get("type") == "text" and node.get("text") == "遽增 ↗")
+        self.assertEqual(marker["color"], "#FFFFFF")
+        self.assertEqual(_texts(header), ["籌碼集中度", "遽增 ↗", "12/04 資料"])
+
+    def test_invalid_missing_or_nonmonotonic_concentration_has_no_direction(self):
+        cases = (
+            (5.0, 5.0, 1.0),
+            (5.0, 1.0, 3.0),
+            (5.0, None, 1.0),
+            (1.0, float("inf"), 0.0),
+        )
+        for index, values in enumerate(cases):
+            with self.subTest(values=values):
+                db = self.root / f"invalid-direction-{index}.sqlite3"
+                _market_db(db, chip=values)
+                with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                    sections = market_data_sections(_event(), db)
+                chip = next(section for section in sections
+                            if "籌碼集中度" in _texts(section))
+                self.assertEqual(
+                    _texts(chip["contents"][0]),
+                    ["籌碼集中度", "12/04 資料"],
+                )
+
+    def test_stale_concentration_has_no_direction_or_section(self):
+        stale = self.root / "stale-direction.sqlite3"
+        _market_db(stale, chip_day="2026-12-03", chip=(20.0, 5.0, 0.0))
+        with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+            sections = market_data_sections(_event(), stale)
+        self.assertFalse(any("籌碼集中度" in _texts(section) for section in sections))
+
     def test_stale_chip_is_omitted_but_revenue_is_retained(self):
         stale = self.root / "stale.sqlite3"
         _market_db(stale, chip_day="2026-12-03")

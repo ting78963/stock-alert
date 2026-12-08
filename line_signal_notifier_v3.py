@@ -36,7 +36,7 @@ CARD = {
     "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本呈現延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖歷史統計 +1%｜66.8%"},
     "A": {"title":"穩定延伸型","desc":"歷史樣本呈現穩定量價與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
     "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強量價動能與價格延伸。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
-    "C": {"title":"爆發波動型","desc":"歷史樣本呈現前段動能集中，且波動與回撤較大。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
+    "C": {"title":"爆發波動型","desc":"歷史樣本前段動能集中，波動及回撤較大。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
 }
 def stop(msg):
     print("\n"+"="*110); print("NOTIFIER AUDIT FAILED -> STOP -> NO LINE SEND"); print("="*110); print(msg); raise SystemExit(2)
@@ -212,6 +212,32 @@ def _market_value_cell(label, value, *, flex=1, six_advantage=False):
     }
 
 
+def _concentration_direction(values, *, six_advantage=False):
+    """Classify strictly ordered 1/3/5-day concentration values for display only."""
+    import math
+    if not isinstance(values, (list, tuple)) or len(values) != 3:
+        return None
+    numbers = []
+    for value in values:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(number):
+            return None
+        numbers.append(number)
+    one_day, three_day, five_day = numbers
+    if one_day > three_day > five_day:
+        label = "遽增 ↗" if one_day - five_day >= 10 else "遞增 ↗"
+        return label, "#FFFFFF" if six_advantage else "#B4232C"
+    if one_day < three_day < five_day:
+        label = "遽減 ↘" if five_day - one_day >= 10 else "遞減 ↘"
+        return label, "#FFFFFF" if six_advantage else "#16804A"
+    return None
+
+
 def market_data_sections(event, db_path=None, *, six_advantage=False):
     """Build compact optional chip/revenue sections from latest-only SQLite."""
     import re
@@ -252,6 +278,8 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                 except (TypeError, ValueError):
                     chip_day = None
                 if chip_day == expected_chip_day:
+                    direction = _concentration_direction(
+                        row[1:4], six_advantage=six_advantage)
                     value_cells = [
                         _market_value_cell(label, value, six_advantage=six_advantage)
                         for label, value in zip(("1日", "3日", "5日"), row[1:4])
@@ -269,6 +297,11 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                                      {"type": "text", "text": "籌碼集中度",
                                       "size": "sm", "weight": "regular", "color": title_color,
                                       "flex": 1, "wrap": False},
+                                     *([{
+                                         "type": "text", "text": direction[0],
+                                         "size": "xs", "weight": "regular", "color": direction[1],
+                                         "align": "end", "flex": 0, "wrap": False,
+                                     }] if direction else []),
                                      {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d") + " 資料",
                                       "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
                                       "flex": 0, "wrap": False},

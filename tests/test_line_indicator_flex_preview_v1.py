@@ -180,7 +180,7 @@ class QualityFlexStyleTests(unittest.TestCase):
             "P1": "日內量價動能明顯，歷史樣本呈現延伸特徵。",
             "A": "歷史樣本呈現穩定量價與循序延伸特徵。",
             "B": "歷史樣本呈現較強量價動能與價格延伸。",
-            "C": "歷史樣本呈現前段動能集中，且波動與回撤較大。",
+            "C": "歷史樣本前段動能集中，波動及回撤較大。",
         }
         for category, description in expected.items():
             with self.subTest(category=category):
