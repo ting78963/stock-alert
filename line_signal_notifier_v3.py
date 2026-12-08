@@ -33,10 +33,10 @@ C_GOLD = "#D9A400"
 C_WHITE = "#FFFFFF"
 
 CARD = {
-    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本亦呈現後續延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖歷史統計 +1%｜66.8%"},
-    "A": {"title":"穩定延伸型","desc":"歷史樣本呈現相對穩定的量價結構與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
-    "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強的量價動能與較大的價格延伸幅度。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
-    "C": {"title":"爆發波動型","desc":"歷史樣本呈現前段動能集中，伴隨較大的價格波動與回撤。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
+    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本呈現延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖歷史統計 +1%｜66.8%"},
+    "A": {"title":"穩定延伸型","desc":"歷史樣本呈現穩定量價與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
+    "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強量價動能與價格延伸。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
+    "C": {"title":"爆發波動型","desc":"歷史樣本呈現前段動能集中，且波動與回撤較大。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
 }
 def stop(msg):
     print("\n"+"="*110); print("NOTIFIER AUDIT FAILED -> STOP -> NO LINE SEND"); print("="*110); print(msg); raise SystemExit(2)
@@ -82,7 +82,7 @@ def build_flex(e):
     if source:contents.append({"type":"text","text":f"辨識來源：{source}","size":"sm","color":C_MUTED,"margin":"sm","wrap":True})
     if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
     contents += [
-      {"type":"text","text":spec["desc"],"size":"sm","color":"#676C75","wrap":True,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
+      {"type":"text","text":spec["desc"],"size":"xs","color":"#676C75","wrap":False,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
       {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("常見天數",spec["common"],5),stat_cell("多數天數",spec["majority"],5),stat_cell("最大延伸",spec["extension"],7)]},
       {"type":"text","text":"最大延伸為15日內歷史樣本最大幅度之平均值","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
@@ -269,7 +269,7 @@ def market_data_sections(event, db_path=None, *, six_advantage=False):
                                      {"type": "text", "text": "籌碼集中度",
                                       "size": "sm", "weight": "regular", "color": title_color,
                                       "flex": 1, "wrap": False},
-                                     {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d"),
+                                     {"type": "text", "text": date.fromisoformat(chip_day).strftime("%m/%d") + " 資料",
                                       "size": "xs", "weight": "regular", "color": aux_color, "align": "end",
                                       "flex": 0, "wrap": False},
                                  ]},

@@ -102,13 +102,22 @@ def enrich_preview(base_flex,indicators):
 def _split_core_card(flex):
     card_body=flex["contents"]["body"]
     contents=card_body["contents"]
+    heading_index=next((i for i,node in enumerate(contents)
+                        if node.get("type")=="text"
+                        and node.get("text")=="歷史回測區間"),None)
     stats_index=next((i for i,node in enumerate(contents)
                       if node.get("type")=="box" and node.get("layout")=="horizontal"
                       and any(child.get("type")=="box" and child.get("contents")
                               and child["contents"][0].get("text")=="統計基準"
                               for child in node.get("contents",[]))),None)
-    if stats_index is None:raise ValueError("existing statistics section not found")
-    upper,lower=contents[:stats_index],contents[stats_index:]
+    explanation_index=next((i for i,node in enumerate(contents)
+                            if node.get("type")=="text"
+                            and node.get("text")=="最大延伸為15日內歷史樣本最大幅度之平均值"),None)
+    if heading_index is None or stats_index is None or explanation_index is None:
+        raise ValueError("existing history statistics section not found")
+    if not heading_index < stats_index < explanation_index:
+        raise ValueError("history statistics section order is invalid")
+    upper,lower=contents[:heading_index],contents[heading_index:]
     top={"type":"box","layout":"vertical","backgroundColor":WINE,
          "paddingAll":"xl","contents":upper}
     _special_palette(top)

@@ -148,11 +148,12 @@ class MarketFlexTests(TestCase):
             sections = __import__("line_signal_notifier_v3").market_data_sections(_event(), self.db)
         rendered = _texts(sections)
         self.assertEqual(rendered[:5], [
-            "籌碼集中度", "12/04", "1日", "-7.74%", "3日",
+            "籌碼集中度", "12/04 資料", "1日", "-7.74%", "3日",
         ])
         self.assertIn("5日", rendered)
         self.assertIn("10月營收", rendered)
         self.assertIn("12/05 取得", rendered)
+        self.assertNotIn("12/04 取得", rendered)
         self.assertIn("🔥 27個月新高｜2013年以來新高", rendered)
         self.assertIn("+28.60%", rendered)
         self.assertIn("+12.30%", rendered)
