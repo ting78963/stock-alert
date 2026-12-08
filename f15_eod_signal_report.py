@@ -6,7 +6,9 @@ from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 BASE=Path(__file__).resolve().parent;STATE=Path(os.environ.get("PRODUCTION_STATE_DIR",str(BASE/"_production_output")));EVENTS=STATE/"b_live_runner_v2_p1";OUT=STATE/"f15_eod";ENGINE=BASE/"fugle_b_engine_v2_p1.py"
-TPE=ZoneInfo("Asia/Taipei");ORDER=("P1","A","B","C");ENDPOINT="https://api.line.me/v2/bot/message/push";RED="#B4232C";DARK="#A71924";TEXT="#1F2328";MUTED="#9298A2";BORDER="#E8EAED";WHITE="#FFFFFF";SOFT="#F5F6F8";DELAY="#FDE9EB"
+TPE=ZoneInfo("Asia/Taipei");P1_ORDER=("P1","A","B","C");ORDER=(*P1_ORDER,"VCP");ENDPOINT="https://api.line.me/v2/bot/message/push";RED="#B4232C";DARK="#A71924";TEXT="#1F2328";MUTED="#9298A2";BORDER="#E8EAED";WHITE="#FFFFFF";SOFT="#F5F6F8";DELAY="#FDE9EB"
+A_STATE=Path(os.environ.get("A_STATE_DIR",str(STATE/"a_scanner_v2")))
+VCP_EVENTS=Path("/var/data/stock-alert/vcp_b_line") if Path("/var/data").is_dir() else STATE/"vcp_b_line"
 def atomic(p,x):
  p.parent.mkdir(parents=True,exist_ok=True);q=p.with_suffix(p.suffix+".tmp");q.write_text(json.dumps(x,ensure_ascii=False,indent=2),encoding="utf-8");q.replace(p)
 def normt(s):s=str(s or "").strip();return s[:5] if len(s)>=5 else s
@@ -32,17 +34,51 @@ def load_events(day):
    if not p.is_file():continue
    e=json.loads(p.read_text(encoding="utf-8"));sid=str(e.get("stock_id","")).zfill(4);cls=str(e.get("signal_class","")).upper()
    if e.get("date")!=day or sid!=sd.name.zfill(4):raise RuntimeError(f"F15 event identity mismatch {p}")
-   if cls not in ORDER:raise RuntimeError(f"F15 invalid class {p}")
+   if cls not in P1_ORDER:raise RuntimeError(f"F15 invalid P1 class {p}")
    if e.get("line_sent") is True:a.append(e)
  seen=set();out=[]
  for e in a:
   k=(e["date"],str(e["stock_id"]).zfill(4),e["signal_class"],e["recognition_time"])
   if k not in seen:seen.add(k);out.append(e)
  return out
+def load_vcp_events(day):
+ # VCP uses an independent Worker receipt store and never enters P1/A/B/C
+ # trajectory or quality research. Only persisted successful LINE events count.
+ p=VCP_EVENTS/f"{day}.json"
+ if not p.is_file():return []
+ data=json.loads(p.read_text(encoding="utf-8"))
+ if not isinstance(data,dict):raise RuntimeError(f"F15 invalid VCP receipt store {p}")
+ out=[]
+ for k,v in data.items():
+  if not isinstance(v,dict) or v.get("schema")!="vcp_signal_event_v1" or v.get("line_sent") is not True:continue
+  sid=str(v.get("stock_id") or "").zfill(4)
+  if k!=f"{day}|{sid}" or v.get("date")!=day:raise RuntimeError(f"F15 VCP event identity mismatch {p}")
+  event=dict(v);event["signal_class"]="VCP";event["stock_name"]=str(v.get("name") or sid)
+  event["recognition_price"]=v.get("price");event["discovered_at"]=v.get("recognition_time")
+  out.append(event)
+ seen=set();dedup=[]
+ for e in out:
+  ident=(e["date"],e["stock_id"],e.get("event_id") or e.get("recognition_time"))
+  if ident not in seen:seen.add(ident);dedup.append(e)
+ return dedup
+def has_unsent_vcp_events(day):
+ # VCP handoff failures stay visible to the ordinary F15 retry loop until a
+ # later scan succeeds; never certify a zero-signal day while one is pending.
+ p=A_STATE/"events.jsonl"
+ if not p.is_file():return False
+ latest={}
+ with p.open("r",encoding="utf-8",errors="replace") as f:
+  for line in f:
+   try:e=json.loads(line)
+   except (ValueError,TypeError):continue
+   if e.get("type")!="layered_vcp_handoff" or str(e.get("date") or "")[:10]!=day:continue
+   latest[str(e.get("symbol") or "")]=bool(e.get("handed"))
+ receipts={str(e.get("stock_id") or "").zfill(4) for e in load_vcp_events(day)}
+ return any(not handed and symbol.zfill(4) not in receipts for symbol,handed in latest.items())
 def has_unsent_signal_events(day):
  # A generated signal whose LINE delivery is not confirmed is NOT a zero-signal day.
  root=EVENTS/day
- if not root.is_dir():return False
+ if not root.is_dir():return has_unsent_vcp_events(day)
  for sd in sorted(root.iterdir()):
   if not sd.is_dir():continue
   for name in ("p1_signal_event.json","signal_event.json"):
@@ -52,19 +88,21 @@ def has_unsent_signal_events(day):
    if e.get("date")!=day or str(e.get("stock_id","")).zfill(4)!=sd.name.zfill(4):
     raise RuntimeError(f"F15 event identity mismatch {p}")
    if e.get("line_sent") is not True:return True
- return False
+ return has_unsent_vcp_events(day)
 def build_report(day):
- ev=load_events(day)
+ regular=load_events(day);vcp=load_vcp_events(day);ev=regular+vcp
  if not ev:return None
  M=runpy.run_path(str(ENGINE),run_name="__f15_engine__");key,_=M["find_key"]();rows=[]
  for e in ev:
   sid=str(e["stock_id"]).zfill(4);rec=normt(e["recognition_time"]);bars=M["adapt"](M["fetch"](key,sid,day),day,sid);bt={normt(b["minute"]):b for b in bars}
-  if rec in bt:rp=float(bt[rec]["close"]);src=rec
+  if str(e.get("signal_class","")).upper()=="VCP" and e.get("recognition_price") is not None:
+   rp=float(e["recognition_price"]);src="event:recognition_price"
+  elif rec in bt:rp=float(bt[rec]["close"]);src=rec
   elif str(e.get("signal_class","")).upper() in ("A","B","C") and e.get("frozen_early_price") is not None:rp=float(e["frozen_early_price"]);src="event:frozen_early_price"
   else:raise RuntimeError(f"F15 missing recognition price {day} {sid} {rec}")
   _,prev,_=M["fetch_prev"](key,sid,day);close=float(bars[-1]["close"]);delay=max(0,secs(e["discovered_at"])-secs(rec)) if e.get("late_discovery") is True else 0
-  rows.append({"date":day,"stock_id":sid,"stock_name":str(e.get("stock_name") or sid),"signal_class":str(e["signal_class"]).upper(),"recognition_time":rec,"recognition_price":rp,"recognition_price_source":src,"prior_close":prev,"recognition_gain_pct":(rp/prev-1)*100,"discovered_at":e["discovered_at"],"delay_seconds":delay,"close_price":close,"close_gain_pct":(close/prev-1)*100,"source":"Fugle historical 1m + production event"})
- rows.sort(key=lambda r:(ORDER.index(r["signal_class"]),r["recognition_time"],r["stock_id"]));counts={c:sum(r["signal_class"]==c for r in rows) for c in ORDER};x={"schema":"f15_eod_v1","date":day,"generated_at_taipei":datetime.now(TPE).isoformat(timespec="seconds"),"counts":counts,"total":len(rows),"delayed":sum(r["delay_seconds"]>0 for r in rows),"limit_up_like":sum(r["close_gain_pct"]>=9.5 for r in rows),"rows":rows};atomic(OUT/f"{day}.json",x);return x
+  rows.append({"date":day,"stock_id":sid,"stock_name":str(e.get("stock_name") or sid),"signal_class":str(e["signal_class"]).upper(),"recognition_time":rec,"recognition_price":rp,"recognition_price_source":src,"prior_close":prev,"recognition_gain_pct":(rp/prev-1)*100,"discovered_at":e.get("discovered_at") or rec,"delay_seconds":delay,"close_price":close,"close_gain_pct":(close/prev-1)*100,"source":"VCP Worker success receipt" if str(e.get("signal_class")).upper()=="VCP" else "Fugle historical 1m + production event"})
+ rows.sort(key=lambda r:(ORDER.index(r["signal_class"]),r["recognition_time"],r["stock_id"]));counts={c:sum(r["signal_class"]==c for r in rows) for c in ORDER};unique={c:len({r["stock_id"] for r in rows if r["signal_class"]==c}) for c in ORDER};x={"schema":"f15_eod_v1","date":day,"generated_at_taipei":datetime.now(TPE).isoformat(timespec="seconds"),"counts":counts,"unique_stocks_by_class":unique,"total":len(rows),"unique_stock_count":len({r["stock_id"] for r in rows}),"trajectory_total":len(regular),"delayed":sum(r["delay_seconds"]>0 for r in rows),"limit_up_like":sum(r["close_gain_pct"]>=9.5 for r in rows),"rows":rows};atomic(OUT/f"{day}.json",x);return x
 def row(r):
  left={"type":"box","layout":"vertical","flex":12,"contents":[tx(r["stock_name"],"sm",TEXT,"bold"),tx(r["stock_id"],"xxs",MUTED)]}
  midc=[tx(r["recognition_time"],"sm",TEXT)]
@@ -73,14 +111,15 @@ def row(r):
  mid={"type":"box","layout":"vertical","flex":9,"contents":midc};right={"type":"box","layout":"vertical","flex":11,"alignItems":"flex-end","contents":[tx(pc(r["recognition_gain_pct"]),"sm",RED),tx(pc(r["close_gain_pct"]),"sm",RED,"bold")]}
  return {"type":"box","layout":"horizontal","alignItems":"center","paddingTop":"sm","paddingBottom":"sm","contents":[left,mid,right]}
 def section(c,rr):
- z=[{"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[tx(c,"xl",RED,"bold",flex=0),{"type":"separator","margin":"md","color":RED},{"type":"text","text":f"共 {len(rr)} 檔","size":"sm","weight":"bold","color":RED,"margin":"md","flex":0}]},{"type":"box","layout":"horizontal","backgroundColor":SOFT,"paddingAll":"sm","contents":[tx("股票 / 代號","xxs",MUTED,flex=12),tx("辨識 / 延遲","xxs",MUTED,flex=9),tx("漲幅 / 收盤","xxs",MUTED,align="end",flex=11)]}]
+ count_text=(f"訊號 {len(rr)} 筆｜{len({r['stock_id'] for r in rr})} 檔" if c=="VCP" else f"共 {len(rr)} 檔")
+ z=[{"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[tx(c,"xl",RED,"bold",flex=0),{"type":"separator","margin":"md","color":RED},{"type":"text","text":count_text,"size":"sm","weight":"bold","color":RED,"margin":"md","flex":0}]},{"type":"box","layout":"horizontal","backgroundColor":SOFT,"paddingAll":"sm","contents":[tx("股票 / 代號","xxs",MUTED,flex=12),tx("辨識 / 延遲","xxs",MUTED,flex=9),tx("漲幅 / 收盤","xxs",MUTED,align="end",flex=11)]}]
  for i,r in enumerate(rr):
   z.append(row(r))
   if i<len(rr)-1:z.append({"type":"separator","color":BORDER})
  return {"type":"box","layout":"vertical","contents":z}
 def _summary(report):
  c=report["counts"]
- return [{"type":"separator","color":BORDER,"margin":"xl"},{"type":"box","layout":"horizontal","margin":"md","contents":[tx(f"P1 {c['P1']}｜A {c['A']}｜B {c['B']}｜C {c['C']}","xs",RED,"bold",flex=1),tx(f"總計 {report['total']} 檔","xs",TEXT,"bold","end",1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"◷ A延遲 {report['delayed']} 檔","xs",MUTED,flex=1),tx(f"★ 漲停 {report['limit_up_like']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"vertical","backgroundColor":DARK,"cornerRadius":"lg","paddingAll":"md","margin":"lg","contents":[tx("▲   盤後訊號統計","md",WHITE,"bold","center")]},tx("歷史統計・僅供參考     Trade Smart | Your Edge","xxs",MUTED,"regular","center")]
+ return [{"type":"separator","color":BORDER,"margin":"xl"},{"type":"box","layout":"horizontal","margin":"md","contents":[tx(f"P1 {c['P1']}｜A {c['A']}｜B {c['B']}｜C {c['C']}｜VCP {c['VCP']}","xs",RED,"bold",flex=1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"訊號 {report['total']} 筆｜不重複 {report['unique_stock_count']} 檔","xs",TEXT,"bold",flex=1),tx(f"VCP 不重複 {report['unique_stocks_by_class']['VCP']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"◷ A延遲 {report['delayed']} 檔","xs",MUTED,flex=1),tx(f"★ 漲停 {report['limit_up_like']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"vertical","backgroundColor":DARK,"cornerRadius":"lg","paddingAll":"md","margin":"lg","contents":[tx("▲   盤後訊號統計","md",WHITE,"bold","center")]},tx("VCP 為獨立訊號；不納入 P1/A/B/C 歷史績效","xxs",MUTED,"regular","center"),tx("歷史統計・僅供參考     Trade Smart | Your Edge","xxs",MUTED,"regular","center")]
 def _bubble(report,groups,part=1,parts=1):
  head=[{"type":"box","layout":"horizontal","alignItems":"center","contents":[tx("↗ BUY SIGNAL","sm",RED,"bold",flex=1),tx("盤後訊號統計"+(f" {part}/{parts}" if parts>1 else ""),"xs",MUTED,"regular","end",1)]},tx(report["date"].replace("-"," / "),"xxl",TEXT,"bold"),{"type":"separator","color":BORDER,"margin":"lg"}]
  for c,rr in groups:
@@ -144,13 +183,13 @@ def process_day(day,send_line=True):
    return "no_events"
   if day>now.date().isoformat():return "no_events"
   # Recheck authoritative delivered events before persisting zero.
-  if load_events(day) or has_unsent_signal_events(day):return "no_events"
+  if load_events(day) or load_vcp_events(day) or has_unsent_signal_events(day):return "no_events"
   r["dates"][day]={"total":0,"zero_signals_verified_at_taipei":now.isoformat(timespec="seconds")}
   atomic(p,r)
   print(f"[F15 ZERO DAY] {day} total=0 verified",flush=True)
   return "zero_verified"
  if not send_line:return x
- send(x);r["dates"][day]={"sent_at_taipei":datetime.now(TPE).isoformat(timespec="seconds"),"total":x["total"]};atomic(p,r);print(f"[F15 SENT] {day} total={x['total']} delayed={x['delayed']}",flush=True);return "sent"
+ send(x);r["dates"][day]={"sent_at_taipei":datetime.now(TPE).isoformat(timespec="seconds"),"total":x["total"],"trajectory_total":x.get("trajectory_total",x["total"])};atomic(p,r);print(f"[F15 SENT] {day} total={x['total']} unique={x.get('unique_stock_count',x['total'])} delayed={x['delayed']}",flush=True);return "sent"
 def days():
  d=datetime.now(TPE).date();return [(d-timedelta(days=i)).isoformat() for i in range(7,-1,-1)]
 def loop():

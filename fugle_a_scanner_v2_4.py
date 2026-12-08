@@ -1871,13 +1871,6 @@ class Scanner:
     def handoff_hit(self, hit: Dict[str, Any], snap_date: str) -> bool:
         symbol = hit["code"]
         if hit.get("source") == "VCP":
-            # Final output gate; never consume handoff eligibility below 800 lots.
-            try:
-                volume = float((hit.get("vcp") or {}).get("volume_zhang"))
-            except (TypeError, ValueError):
-                return False
-            if not 800 <= volume < float("inf"):
-                return False
             if symbol in self.state.setdefault("vcp_handed", {}).get(snap_date, {}):
                 return False
         elif self.already_sent(snap_date, symbol):
@@ -2076,20 +2069,18 @@ class Scanner:
                                       "date": snap_date, "reason": reason,
                                       "source_sha": "c1cc4c968c3288c32e167b52a01d34cc260cb02baac4ce7b6ef06f6f37298da7"})
                     continue
-                prior5 = [float(bar.volume_zhang) for bar in bars[-5:] if float(bar.volume_zhang) >= 0]
-                if len(prior5) != 5 or sum(prior5) <= 0:
-                    reason = "VCP_PRIOR5_VOLUME_INVALID"
-                    vcp_decisions[symbol] = {"status": "UNKNOWN", "reason": reason}
-                    unknown_key = (snap_date, symbol, reason)
-                    if unknown_key not in self._layered_vcp_unknown_logged:
-                        self._layered_vcp_unknown_logged.add(unknown_key)
-                        append_event({"ts": iso_now(), "type": "vcp_unknown", "symbol": symbol,
-                                      "date": snap_date, "reason": reason})
-                    continue
-                raw_vr5 = volume / (sum(prior5) / 5.0)
-                priority = self.queue_priority(raw_vr5, volume)
+                prior5 = [float(bar.volume_zhang) for bar in bars[-5:]]
+                # Preserve the original A raw VR5 (fixed five-session divisor)
+                # as a reference; missing/invalid data no longer gates VCP.
+                prior5_ok = (len(prior5) == 5 and all(math.isfinite(v) and v >= 0 for v in prior5)
+                             and sum(prior5) > 0)
+                raw_vr5 = volume / (sum(prior5) / 5.0) if prior5_ok else None
+                priority = self.queue_priority(raw_vr5, volume) if raw_vr5 is not None else 0
                 try:
-                    decision = vcp_runtime.evaluate(row, bars, meta, raw_vr5, priority)
+                    decision = vcp_runtime.evaluate(
+                        row, bars, meta, raw_vr5, priority,
+                        recognition_time=now_dt.strftime("%H:%M:%S"),
+                    )
                 except Exception as exc:
                     reason = f"VCP_EVALUATION_ERROR:{type(exc).__name__}"
                     vcp_decisions[symbol] = {"status": "UNKNOWN", "reason": reason}
@@ -2105,6 +2096,7 @@ class Scanner:
                     "hit": (decision.get("proposals") or [None])[0],
                     "state": decision.get("vcp_state"), "watch": decision.get("watch"),
                     "pivot_track": decision.get("pivot_track"), "raw_vr5": raw_vr5,
+                    "intraday_trigger": decision.get("intraday_trigger"),
                 }
                 if decision.get("fire_event"):
                     append_event({"ts": iso_now(), "type": "vcp_fire", **decision["fire_event"]})
@@ -2166,6 +2158,7 @@ class Scanner:
                     "pivot": pivot, "price": row.get("close"),
                     "volume_zhang": row.get("total_volume"),
                     "recognition_time": now_tw().strftime("%H:%M:%S"),
+                    **(decision.get("intraday_trigger") or {}),
                 }
                 try:
                     handed = self.handoff_hit(hit, snap_date)

@@ -72,9 +72,13 @@ def report_and_trajectory_complete(day):
  _,registry=f15.reg()
  sent=registry["dates"].get(day)
  if not isinstance(sent,dict):return False
- expected=sent.get("total")
+ # F15 report totals include independent VCP signal rows, while this research
+ # trajectory store is intentionally restricted to P1/A/B/C.
+ expected=sent.get("trajectory_total",sent.get("total"))
  if not isinstance(expected,int) or expected<0:return False
  if expected==0:
+  if int(sent.get("total",0) or 0)>0:
+   return len(f15.load_events(day))==0 and not f15.has_unsent_signal_events(day)
   # Zero days have no trajectory files, but must have an explicit
   # post-close zero certificate and still have zero delivered events.
   verified=sent.get("zero_signals_verified_at_taipei")

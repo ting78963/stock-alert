@@ -202,7 +202,7 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     body.extend([{"type": "separator", "margin": "sm", "color": "#D8DDE3"},
                  footer, note])
     return {"type": "flex", "altText": f"{day} 籌碼與基本面資料維護",
-            "contents": {"type": "bubble", "size": "kilo", "header": header,
+            "contents": {"type": "bubble", "size": "mega", "header": header,
                          "body": {"type": "box", "layout": "vertical", "spacing": "sm",
                                   "paddingAll": "16px", "backgroundColor": "#FFFFFF",
                                   "contents": body}}}
@@ -286,6 +286,9 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             if result is False or result is None:
                 raise RuntimeError("module_update_failed")
             module.update(status="done", summary=result)
+            # A successful retry supersedes the previous failure diagnosis.
+            module.pop("last_error", None)
+            module["old_data_retained"] = False
         except Exception as exc:
             module.update(status="pending" if module["attempts"] < MAX_ATTEMPTS else "failed",
                           last_error=_safe_reason(_reason_code(exc)))

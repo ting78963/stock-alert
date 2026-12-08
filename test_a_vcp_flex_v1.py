@@ -43,6 +43,22 @@ class VcpFlexTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_vcp_flex(self.e)
 
+    def test_intraday_volume_reference_is_visible_but_not_a_gate(self):
+        e = dict(self.e, volume_zhang=468, vcp={
+            "pivot":98.4, "price":99.5, "trigger_volume_zhang":249,
+            "daily_reference_volume_zhang":1383, "today_volume_zhang":468,
+            "avg5_required_zhang":1574.9, "volume_ratio_5d":0.416,
+            "volume_14_remaining_zhang":1106.9, "volume_14_reached":False,
+            "original_analyzer_just_broke":False,
+        })
+        card = build_vcp_flex(e)
+        text = str(card)
+        for expected in ("當前分時成交量門檻：249 張", "累積成交量：468 張",
+                         "前5日均量1.4倍參考：1,574.9 張", "目前量能倍率：0.42 倍",
+                         "距原1.4倍參考量尚差：1,106.9 張（非觸發條件）",
+                         "原始1.4倍VCP確認：否"):
+            self.assertIn(expected, text)
+
     def test_b_original_is_unchanged(self):
         e = dict(signal_class="A", stock_id="6150", stock_name="測試股票",
                  recognition_time="09:26:00", recognition_source="VCP")

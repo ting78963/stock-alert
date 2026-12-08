@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,6 +94,39 @@ class VcpIndependentHandoffTests(unittest.TestCase):
             self.assertTrue(b.launch_b(self.payload)["duplicate"])
             self.assertEqual(send.call_count, 2)
 
+    def test_successful_vcp_receipt_persists_full_event(self):
+        root = Path(self.tmp.name) / "vcp"
+        with (patch.object(b, "STATE_ROOT", root), patch.object(b, "LINE_SEND", True),
+              patch("a_vcp_line_notify_v1.notify_once", side_effect=lambda event, sent: (sent.update({b.key(self.day,"3141"):True}) or True))):
+            result = b.launch_b(self.payload)
+        self.assertTrue(result["vcp_flex_sent"])
+        saved = json.loads((root / "vcp_b_line" / f"{self.day}.json").read_text(encoding="utf-8"))
+        event = saved[self.day + "|3141"]
+        self.assertEqual(event["schema"], "vcp_signal_event_v1")
+        self.assertEqual(event["stock_id"], "3141")
+        self.assertEqual(event["stock_name"], "TEST")
+        self.assertEqual(event["date"], self.day)
+        self.assertEqual(event["recognition_time"], "10:20:00")
+        self.assertEqual(event["pivot"], 100.0)
+        self.assertEqual(event["price"], 101.0)
+        self.assertEqual(event["recognition_price"], 101.0)
+        self.assertEqual(event["volume_zhang"], 1200)
+        self.assertEqual(event["recognition_volume_zhang"], 1200)
+        self.assertTrue(event["line_sent"])
+        self.assertTrue(event["line_success_time_known"])
+
+    def test_legacy_success_receipt_is_not_fabricated_into_event(self):
+        root = Path(self.tmp.name) / "vcp"
+        target = root / "vcp_b_line" / f"{self.day}.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps({self.day + "|3141": True}), encoding="utf-8")
+        with (patch.object(b, "STATE_ROOT", root), patch.object(b, "LINE_SEND", True),
+              patch("a_vcp_line_notify_v1.notify_once") as send):
+            result = b.launch_b(self.payload)
+        send.assert_not_called()
+        self.assertTrue(result["duplicate"])
+        self.assertTrue(json.loads(target.read_text(encoding="utf-8"))[self.day + "|3141"])
+
     def test_a_vcp_first_does_not_consume_surge(self):
         scanner = a.Scanner.__new__(a.Scanner)
         scanner.state = {"discovered": {}}
@@ -112,7 +146,7 @@ class VcpIndependentHandoffTests(unittest.TestCase):
             self.assertFalse(scanner.handoff_hit(surge, self.day))
         self.assertEqual(sources, ["VCP", "SURGE"])
 
-    def test_a_vcp_liquidity_progression(self):
+    def test_a_vcp_handoff_has_no_800_lot_gate(self):
         scanner = a.Scanner.__new__(a.Scanner)
         scanner.state = {"discovered": {}}
         scanner.layered_a_enabled = True
@@ -121,14 +155,12 @@ class VcpIndependentHandoffTests(unittest.TestCase):
         scanner.bridge_send = Mock(return_value={"http_status":200,"body":{"ok":True,"key":self.day+"|3141","launched":True}})
         hit = {"code":"3141","source":"VCP","name":"TEST","volRatio":2.0,"chgPct":3.0}
         with patch.object(a,"save_json_atomic"), patch.object(a,"append_event"):
-            for volume,expected in ((500,False),(799,False),(800,True),(801,False)):
+            for volume,expected in ((500,True),(799,True),(800,True),(801,True)):
                 hit["vcp"] = dict(self.payload["vcp"],volume_zhang=volume)
                 self.assertEqual(scanner.handoff_hit(hit,self.day),expected)
-                if volume<800:
-                    self.assertFalse(scanner.state.get("vcp_handed",{}).get(self.day,{}))
-                    scanner.bridge_send.assert_not_called()
-            scanner.bridge_send.assert_called_once()
-            self.assertEqual(scanner.bridge_send.call_args.args[0]["vcp"]["volume_zhang"],800)
+                scanner.state.setdefault("vcp_handed",{}).setdefault(self.day,{}).pop("3141",None)
+            self.assertEqual(scanner.bridge_send.call_count,4)
+            self.assertEqual(scanner.bridge_send.call_args.args[0]["vcp"]["volume_zhang"],801)
 
     def test_a_handoff_dedupe_independent_of_surge(self):
         scanner = a.Scanner.__new__(a.Scanner)
