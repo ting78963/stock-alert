@@ -77,10 +77,35 @@ def build_vcp_flex(event):
                   color=ORANGE,weight="bold"),
         ]},
     ])
+    info = event.get("vcp") if isinstance(event.get("vcp"), dict) else event
+    threshold = info.get("trigger_volume_zhang")
+    cumulative = info.get("today_volume_zhang", event.get("volume_zhang"))
+    required14 = info.get("avg5_required_zhang")
+    ratio5 = info.get("volume_ratio_5d")
     details = []
+    if info.get("pivot") is not None:
+        details.append(_text(f"Pivot：{float(info['pivot']):g} 元｜0.3% 突破價：{float(info['pivot'])*1.003:.4f} 元",color=C_MUTED))
+    if threshold is not None:
+        details.append(_text(f"當前分時成交量門檻：{float(threshold):,.0f} 張",color=RED,weight="bold"))
     for key,label,suffix in (("change_pct","漲跌幅","%"),("vol_ratio","量比","x"),("volume_zhang","目前成交量"," 張")):
-        if event.get(key) is not None:
+        if key == "volume_zhang" and cumulative is not None:
+            details.append(_text(f"累積成交量：{float(cumulative):,.0f} 張",color=RED,weight="bold"))
+        elif key == "vol_ratio" and ratio5 is not None:
+            details.append(_text(f"目前量能倍率：{float(ratio5):.2f} 倍",color=RED,weight="bold"))
+        elif key == "vol_ratio" and event.get(key) is not None:
+            details.append(_text(f"原始前5日量比：{event[key]}{suffix}",color=RED,weight="bold"))
+        elif key == "volume_zhang" and cumulative is None and event.get(key) is not None:
+            details.append(_text(f"累積成交量：{float(event[key]):,.0f} 張",color=RED,weight="bold"))
+        elif key not in ("volume_zhang", "vol_ratio") and event.get(key) is not None:
             details.append(_text(f"{label}：{event[key]}{suffix}",color=RED,weight="bold"))
+    if required14 is not None:
+        details.append(_text(f"前5日均量1.4倍參考：{float(required14):,.1f} 張",color=C_MUTED))
+        if info.get("volume_14_reached") is True:
+            details.append(_text("已達原1.4倍參考量（非觸發條件）",color=C_MUTED))
+        elif info.get("volume_14_remaining_zhang") is not None:
+            details.append(_text(f"距原1.4倍參考量尚差：{float(info['volume_14_remaining_zhang']):,.1f} 張（非觸發條件）",color=C_MUTED))
+    if info.get("original_analyzer_just_broke") is not None:
+        details.append(_text("原始1.4倍VCP確認：" + ("是" if info["original_analyzer_just_broke"] else "否"),color=C_MUTED))
     contents.extend(details)
     if event.get("osc_label"):
         contents.append(_text(str(event["osc_label"]),color=RED,weight="bold"))

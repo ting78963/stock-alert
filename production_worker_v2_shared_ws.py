@@ -137,10 +137,14 @@ def launch_vcp_flex(payload, dry_run=False):
         raise ValueError("VCP payload missing confirmed breakout data")
     event={
         "stock_id":sid, "name":str(payload.get("name") or sid),
+        "stock_name":str(payload.get("name") or sid),
         "date":day, "recognition_time":str(vcp.get("recognition_time") or payload["discovered_at"]),
         "pivot":vcp.get("pivot"), "price":vcp.get("price"),
+        "recognition_price":vcp.get("price"),
         "change_pct":payload.get("change_pct"), "vol_ratio":payload.get("vol_ratio"),
         "volume_zhang":vcp.get("volume_zhang"),
+        "recognition_volume_zhang":vcp.get("volume_zhang"),
+        "vcp":dict(vcp),
     }
     # Validate the actual breakout even if the caller supplies source=VCP.
     from a_vcp_flex_v1 import build_vcp_flex
@@ -164,6 +168,10 @@ def launch_vcp_flex(payload, dry_run=False):
         # notify_once uses LINE's deterministic retry key for uncertain responses.
         if not notify_once(event,sent):
             raise RuntimeError("VCP notification not sent")
+        sent[k]={"schema":"vcp_signal_event_v1", **event,
+                 "signal_class":"VCP", "line_sent":True,
+                 "line_success_at_taipei":now_tpe().isoformat(timespec="seconds"),
+                 "line_success_time_known":True}
         _atomic_json(path,sent)
     print(f"[B VCP FLEX SENT] {k}",flush=True)
     return {"ok":True,"key":k,"launched":True,"vcp_flex_sent":True}

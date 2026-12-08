@@ -153,7 +153,11 @@ class EodTest(unittest.TestCase):
             push.assert_called_once()
 
     def test_database_market_scale(self):
-        import json, sqlite3, time, tracemalloc, resource
+        import json, sqlite3, time, tracemalloc
+        try:
+            import resource
+        except ImportError:  # Windows has no resource module; behavior assertions are unchanged.
+            resource=None
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from unittest.mock import patch
@@ -170,9 +174,11 @@ class EodTest(unittest.TestCase):
                 db.execute("CREATE TABLE fetch_status(symbol TEXT PRIMARY KEY,covered_through TEXT)")
                 db.executemany("INSERT INTO daily_ohlcv VALUES(?,?,?,?)",((s,*b) for s in symbols for b in bars))
                 db.executemany("INSERT INTO fetch_status VALUES(?,?)",((s,"2026-11-26") for s in symbols))
+            db.close()
             with sqlite3.connect(f10) as db:
                 db.execute("CREATE TABLE member(symbol TEXT PRIMARY KEY)")
                 db.executemany("INSERT INTO member VALUES(?)",((s,) for s in symbols))
+            db.close()
             metadata.write_text(json.dumps({"symbols":{s:{"symbol":s,"name":s} for s in symbols}}))
             tracemalloc.start()
             started=time.monotonic()
@@ -183,7 +189,8 @@ class EodTest(unittest.TestCase):
             finally:
                 tracemalloc.stop()
             elapsed=time.monotonic()-started
-            print(f"EOD SQLite 1500: {elapsed:.2f}s, Python peak {peak/1048576:.2f} MiB, test process peak RSS {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.2f} MiB")
+            rss=(f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024:.2f} MiB" if resource else "unavailable on this platform")
+            print(f"EOD SQLite 1500: {elapsed:.2f}s, Python peak {peak/1048576:.2f} MiB, test process peak RSS {rss}")
             self.assertEqual(result["evaluated"],1500)
             self.assertEqual(len(result["near"]),1500)
             self.assertLess(peak,30*1048576)
