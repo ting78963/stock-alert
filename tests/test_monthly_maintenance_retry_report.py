@@ -1,0 +1,149 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from research import monthly_maintenance_report_v1 as maintenance
+
+
+TPE = ZoneInfo("Asia/Taipei")
+DAY = "2026-12-08"
+NOW = datetime(2026, 12, 8, 21, 5, tzinfo=TPE)
+
+
+class ArtifactTransportError(RuntimeError):
+    pass
+
+
+class ChipSyncError(RuntimeError):
+    pass
+
+
+class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state_path = Path(self.tmp.name) / "maintenance.json"
+        self.now = 1000
+        self.cards = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def tick(self, chip, revenue, *, last_valid_reader=None):
+        return maintenance.daily_tick(
+            NOW, state_path=self.state_path, is_trading_day=lambda _day: True,
+            chip_update=chip, revenue_update=revenue,
+            sender=lambda card: self.cards.append(card) or True,
+            clock=lambda: self.now, last_valid_reader=last_valid_reader,
+            target_count=1447,
+        )
+
+    def advance_retry(self):
+        self.now += maintenance.RETRY_SECONDS
+
+    def state(self):
+        return json.loads(self.state_path.read_text(encoding="utf-8"))
+
+    def test_first_success_and_mega_size(self):
+        result = self.tick(lambda: {"trade_date": DAY, "f10_coverage": {"symbols": 1447, "complete": 1447}},
+                           lambda: {"data_updated_date": DAY, "symbols": 1447, "updated": 1447})
+        self.assertEqual(result, "reported")
+        self.assertEqual(self.cards[0]["contents"]["size"], "mega")
+        self.assertEqual(self.state()["modules"]["chip"]["status"], "done")
+        self.assertEqual(self.state()["modules"]["revenue"]["status"], "done")
+
+    def test_maintenance_flex_uses_mega_bubble(self):
+        card = maintenance.build_flex(DAY, "休市・無須更新", None, "已更新", None)
+        self.assertEqual(card["contents"]["size"], "mega")
+
+    def test_first_failure_then_retry_success_clears_old_error(self):
+        self.assertEqual(self.tick(lambda: {"trade_date": DAY},
+                                   lambda: (_ for _ in ()).throw(ArtifactTransportError("private detail"))), "module_retry")
+        before = self.state()["modules"]["revenue"]
+        self.assertEqual(before["last_error"], "artifact_invalid")
+        self.assertFalse(before.get("old_data_retained", False))
+        self.advance_retry()
+        self.assertEqual(self.tick(lambda: {"trade_date": DAY},
+                                   lambda: {"data_updated_date": DAY, "symbols": 1, "updated": 1}), "reported")
+        revenue = self.state()["modules"]["revenue"]
+        self.assertEqual(revenue["status"], "done")
+        self.assertNotIn("last_error", revenue)
+        self.assertFalse(revenue["old_data_retained"])
+        card_json = json.dumps(self.cards[-1], ensure_ascii=False)
+        self.assertNotIn("artifact_invalid", card_json)
+        self.assertNotIn("保留舊資料：是", card_json)
+
+    def test_multiple_failures_then_success_clears_stale_diagnostics(self):
+        fail = lambda: (_ for _ in ()).throw(ChipSyncError("private detail"))
+        self.assertEqual(self.tick(lambda: {"trade_date": DAY}, fail,
+                                   last_valid_reader=lambda _module: DAY), "module_retry")
+        for _ in range(2):
+            self.advance_retry()
+            self.assertEqual(self.tick(lambda: {"trade_date": DAY}, fail,
+                                       last_valid_reader=lambda _module: DAY), "module_retry")
+        self.assertEqual(self.state()["modules"]["revenue"]["last_error"], "artifact_integrity_failed")
+        self.advance_retry()
+        self.assertEqual(self.tick(lambda: {"trade_date": DAY},
+                                   lambda: {"data_updated_date": DAY, "symbols": 3, "updated": 3},
+                                   last_valid_reader=lambda _module: DAY), "reported")
+        revenue = self.state()["modules"]["revenue"]
+        self.assertEqual(revenue["status"], "done")
+        self.assertNotIn("last_error", revenue)
+        self.assertFalse(revenue["old_data_retained"])
+
+    def test_final_update_failure_keeps_error_and_last_valid_date(self):
+        calls = {"revenue": 0}
+        def revenue():
+            calls["revenue"] += 1
+            raise ArtifactTransportError("private detail")
+        result = self.tick(lambda: {"trade_date": DAY}, revenue,
+                           last_valid_reader=lambda module: "2026-12-04" if module == "revenue" else None)
+        for _ in range(maintenance.MAX_ATTEMPTS - 1):
+            self.advance_retry()
+            result = self.tick(lambda: {"trade_date": DAY}, revenue,
+                               last_valid_reader=lambda module: "2026-12-04" if module == "revenue" else None)
+        self.assertEqual(result, "reported")
+        revenue_state = self.state()["modules"]["revenue"]
+        self.assertEqual(revenue_state["status"], "failed")
+        self.assertEqual(revenue_state["last_error"], "artifact_invalid")
+        self.assertEqual(revenue_state["last_valid_date"], "2026-12-04")
+        self.assertTrue(revenue_state["old_data_retained"])
+        self.assertIn("上次有效資料：2026-12-04", json.dumps(self.cards[-1], ensure_ascii=False))
+
+    def test_chip_success_revenue_failure_is_isolated(self):
+        result = self.tick(lambda: {"trade_date": DAY},
+                           lambda: (_ for _ in ()).throw(RuntimeError("network")))
+        self.assertEqual(result, "module_retry")
+        state = self.state()["modules"]
+        self.assertEqual(state["chip"]["status"], "done")
+        self.assertEqual(state["revenue"]["status"], "pending")
+
+    def test_revenue_success_chip_failure_is_isolated(self):
+        result = self.tick(lambda: (_ for _ in ()).throw(RuntimeError("calendar")),
+                           lambda: {"data_updated_date": DAY, "symbols": 1, "updated": 1})
+        self.assertEqual(result, "module_retry")
+        state = self.state()["modules"]
+        self.assertEqual(state["chip"]["status"], "pending")
+        self.assertEqual(state["revenue"]["status"], "done")
+
+    def test_partial_symbol_missing_values_are_not_module_failure(self):
+        card = maintenance.build_flex(
+            DAY, "已更新・部分缺值",
+            {"trade_date": DAY, "f10_coverage": {"symbols": 1447, "complete": 1435}},
+            "已更新・部分缺值",
+            {"data_updated_date": DAY, "symbols": 1447, "updated": 1444,
+             "period_counts": {"2026-10": 1444}},
+            target_count=1447,
+        )
+        rendered = json.dumps(card, ensure_ascii=False)
+        self.assertEqual(card["contents"]["size"], "mega")
+        self.assertIn("已更新", rendered)
+        self.assertIn("12", rendered)
+        self.assertNotIn("異常：", rendered)
+        self.assertIn("部分股票缺值", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()
