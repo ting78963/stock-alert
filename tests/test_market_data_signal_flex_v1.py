@@ -147,8 +147,8 @@ class MarketFlexTests(TestCase):
         with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
             sections = __import__("line_signal_notifier_v3").market_data_sections(_event(), self.db)
         rendered = _texts(sections)
-        self.assertEqual(rendered[:5], [
-            "籌碼集中度", "12/04 資料", "1日", "-7.74%", "3日",
+        self.assertEqual(rendered[:6], [
+            "籌碼集中度", "遽減 ↘", "12/04 資料", "1日", "-7.74%", "3日",
         ])
         self.assertIn("5日", rendered)
         self.assertIn("10月營收", rendered)
