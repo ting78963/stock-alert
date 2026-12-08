@@ -115,6 +115,12 @@ class QualityFlexStyleTests(unittest.TestCase):
         top, bottom = body["contents"]
         self.assertEqual(top["backgroundColor"], "#801B2B")
         self.assertEqual(bottom["backgroundColor"], "#FFFFFF")
+        self.assertEqual(top["paddingBottom"], "md")
+        self.assertEqual(bottom["paddingTop"], "md")
+        self.assertEqual(top["contents"][-1].get("text"),
+                         "歷史樣本呈現穩定量價與循序延伸特徵。")
+        self.assertFalse(any(node.get("type") == "separator"
+                             for node in top["contents"][-2:]))
 
         top_texts, bottom_texts = texts(top), texts(bottom)
         self.assertNotIn("歷史回測區間", top_texts)

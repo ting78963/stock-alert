@@ -119,12 +119,17 @@ def _split_core_card(flex):
         raise ValueError("history statistics section order is invalid")
     if explanation_index is not None and stats_index >= explanation_index:
         raise ValueError("history statistics explanation order is invalid")
+    # The wine-to-white background change separates the sections visually;
+    # drop only the separator directly below the description.
+    if heading_index > 0 and contents[heading_index - 1].get("type") == "separator":
+        del contents[heading_index - 1]
+        heading_index -= 1
     upper,lower=contents[:heading_index],contents[heading_index:]
     top={"type":"box","layout":"vertical","backgroundColor":WINE,
-         "paddingAll":"xl","contents":upper}
+         "paddingAll":"xl","paddingBottom":"md","contents":upper}
     _special_palette(top)
     bottom={"type":"box","layout":"vertical","backgroundColor":WHITE,
-            "paddingAll":"xl","contents":lower}
+            "paddingAll":"xl","paddingTop":"md","contents":lower}
     card_body["backgroundColor"]=WHITE
     card_body["paddingAll"]="none"
     card_body["spacing"]="none"
