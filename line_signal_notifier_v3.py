@@ -11,7 +11,7 @@ Dynamic:
 - recognition_time
 
 Locked card statistics (presentation labels only):
-P1 | 日內動能型 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 當沖歷史統計 +1%｜66.8%
+P1 | 日內動能型 | +10% | 約3日 | 7日內 | 約+17% | ⚡ 日內歷史統計 +1%｜66.8%
 A  | 穩定延伸型 | +10% | 約4日 | 7日內 | 約+17%
 B  | 動能延伸型 | +15% | 約4日 | 8日內 | 約+23%
 C  | 爆發波動型 | +20% | 約5日 | 10日內 | 約+21%
@@ -33,7 +33,7 @@ C_GOLD = "#D9A400"
 C_WHITE = "#FFFFFF"
 
 CARD = {
-    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本呈現延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 當沖歷史統計 +1%｜66.8%"},
+    "P1": {"title":"日內動能型","desc":"日內量價動能明顯，歷史樣本呈現延伸特徵。","target":"+10%","common":"約3日","majority":"7日內","extension":"約+17%","daytrade":"⚡ 日內歷史統計 +1%｜66.8%"},
     "A": {"title":"穩定延伸型","desc":"歷史樣本呈現穩定量價與循序延伸特徵。","target":"+10%","common":"約4日","majority":"7日內","extension":"約+17%"},
     "B": {"title":"動能延伸型","desc":"歷史樣本呈現較強量價動能與價格延伸。","target":"+15%","common":"約4日","majority":"8日內","extension":"約+23%"},
     "C": {"title":"爆發波動型","desc":"歷史樣本前段動能集中，波動及回撤較大。","target":"+20%","common":"約5日","majority":"10日內","extension":"約+21%"},
@@ -80,7 +80,7 @@ def build_flex(e):
     ]
     source=str(e.get("recognition_source") or "").strip()
     if source:contents.append({"type":"text","text":f"辨識來源：{source}","size":"sm","color":C_MUTED,"margin":"sm","wrap":True})
-    if cls=="P1":contents.append({"type":"text","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
+    if cls=="P1":contents.append({"type":"text","contents":[{"type":"span","text":spec["daytrade"],"size":"sm","weight":"bold","color":C_GOLD},{"type":"span","text":"（漲幅非獲利）","size":"xxs","weight":"regular","color":C_MUTED}],"size":"sm","weight":"bold","color":C_GOLD,"margin":"md"})
     contents += [
       {"type":"text","text":spec["desc"],"size":"xs","color":"#676C75","wrap":False,"margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
