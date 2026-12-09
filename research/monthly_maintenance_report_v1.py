@@ -248,7 +248,7 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
                     "xxs", "#737F8D", wrap=True)
     body.extend([{"type": "separator", "margin": "sm", "color": "#D8DDE3"},
                  footer, note])
-    return {"type": "flex", "altText": f"{day} 籌碼與基本面資料維護",
+    return {"type": "flex", "altText": f"{day} 籌碼與基本面資料維護｜{'完成' if terminal_ok else '失敗'}",
             "contents": {"type": "bubble", "size": "mega", "header": header,
                          "body": {"type": "box", "layout": "vertical", "spacing": "sm",
                                   "paddingAll": "16px", "backgroundColor": "#FFFFFF",

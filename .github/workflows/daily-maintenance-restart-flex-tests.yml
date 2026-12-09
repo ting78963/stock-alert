@@ -14,3 +14,6 @@ jobs:
           python-version: '3.11'
       - run: python -m py_compile production_worker_v2_shared_ws.py
       - run: python -m unittest -v test_daily_maintenance_restart_flex_v1.py
+
+      - name: Verify maintenance failure and completion LINE retry identities
+        run: python -m unittest discover -s tests -p 'test_monthly_maintenance_retry_report.py' -v

@@ -115,6 +115,8 @@ def send_flex(card: dict, environ=None, sender=urlopen) -> None:
     except ChipMaintenanceError:
         raise
     except Exception as exc:
+        code = getattr(exc, "code", None)
+        print(f"[MARKET DATA LINE] failure type={type(exc).__name__} http_status={code if isinstance(code, int) else '-'}", flush=True)
         raise ChipMaintenanceError("line_transport_failure") from None
 
 

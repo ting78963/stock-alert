@@ -129,6 +129,34 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
         self.assertEqual(final["completion_report_status"], "sent")
         self.assertEqual(len(self.cards), 2)
 
+        # Exercise the actual HTTP adapter with a fake LINE endpoint that
+        # rejects reused retry keys, without making any network requests.
+        from research.snowyowl_chip_daily_v1 import send_flex
+        from urllib.error import HTTPError
+        keys = set()
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+        def fake_line(request, timeout):
+            key = request.get_header("X-line-retry-key")
+            self.assertTrue(key)
+            if key in keys:
+                raise HTTPError(request.full_url, 409, "duplicate", {}, None)
+            keys.add(key)
+            return Response()
+        env = {"LINE_TOKEN": "offline-test", "LINE_TO_ID": "offline-test"}
+        for card in self.cards:
+            send_flex(card, environ=env, sender=fake_line)
+        self.assertEqual(len(keys), 2)
+        self.assertTrue(self.cards[0]["altText"].endswith("失敗"))
+        self.assertTrue(self.cards[1]["altText"].endswith("完成"))
+        with self.assertRaisesRegex(Exception, "line_transport_failure"):
+            send_flex(self.cards[1], environ=env, sender=fake_line)
+        self.assertEqual(len(keys), 2)
+
     @staticmethod
     def fail_unexpected():
         raise AssertionError("completed chip module must not be called again")
