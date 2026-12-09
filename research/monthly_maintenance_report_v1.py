@@ -18,7 +18,7 @@ MAX_ATTEMPTS = 7
 RETRY_SECONDS = 300
 MAX_WORKFLOW_DISPATCHES = 3
 MAX_JOB_RERUNS = 3
-UPSTREAM_COOLDOWN_SECONDS = 900
+UPSTREAM_COOLDOWN_SECONDS = 300
 EXHAUSTED_COOLDOWN_SECONDS = 1800
 GITHUB_TIMEOUT_SECONDS = 10
 WORKFLOW_FILE = "market-data-latest-once.yml"
@@ -414,7 +414,7 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
 def daily_tick(now: datetime, *, state_path, is_trading_day,
                chip_update, revenue_update, sender, clock=time.time,
                last_valid_reader=None, target_count: int = 0,
-               upstream_gate=None) -> str:
+               upstream_gate=None, current_data_reader=None) -> str:
     """One maintenance step. Failures are isolated; caller's scanner is untouched."""
     if now.tzinfo is None:
         return "timezone_unknown"
@@ -454,6 +454,28 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             state["modules"]["chip"].pop("last_error", None)
         if not trading:
             state["modules"]["chip"].update(status="closed", summary=None)
+
+    # Reconcile persisted state against the actual latest-only SQLite tables.
+    # This closes the restart/state-loss gap: a complete, current F10 snapshot
+    # is authoritative evidence that the module already finished today.
+    if current_data_reader is not None:
+        eligible_for_reconcile = {"revenue"} | ({"chip"} if trading is True else set())
+        for name in eligible_for_reconcile:
+            module = state["modules"][name]
+            if module["status"] not in {"pending", "done"}:
+                continue
+            try:
+                summary = current_data_reader(name, day)
+            except Exception:
+                summary = None
+            if isinstance(summary, dict):
+                module.update(status="done", summary=summary, old_data_retained=False)
+                module.pop("last_error", None)
+            elif module["status"] == "done":
+                # The state file alone is not proof that today's rows still
+                # exist. Reopen only this module for sync/retrieval.
+                module.update(status="pending", summary=None,
+                              last_error="current_data_unverified")
 
     pending_names = {name for name, module in state["modules"].items()
                      if module["status"] == "pending"}
@@ -566,6 +588,10 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                 revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
         return "module_retry"
 
+    state["upstream_failures"] = 0
+    state.pop("upstream_last_error", None)
+    state["next_attempt_at"] = 0
+    _save_atomic(path, state)
     return _send_status_report(
         state, path, day, local, sender, target_count,
         kind="completion",
@@ -644,6 +670,83 @@ def _last_valid_date(db_path: str, module: str) -> str | None:
         return None
 
 
+def _current_sync_summary(db_path: str, f10_db_path: str, module: str,
+                          expected_date: str) -> dict | None:
+    """Read-only duplicate-prevention check for data already atomically synced today.
+
+    A date on one row is insufficient: the stored symbol set must exactly match
+    the current F10 roster and every row must carry today's update date.
+    """
+    import math
+    import sqlite3
+    from contextlib import closing
+    from research.snowyowl_chip_sync_v1 import load_f10_symbols
+
+    try:
+        symbols = set(load_f10_symbols(f10_db_path))
+        path = Path(db_path)
+        if not symbols or not path.is_file():
+            return None
+        uri = path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.35)) as conn:
+            if module == "chip":
+                rows = conn.execute(
+                    "SELECT stock_id,trade_date,concentration_1d,"
+                    "concentration_3d,concentration_5d FROM chip_concentration_latest"
+                ).fetchall()
+                if not rows or {str(r[0]) for r in rows} != symbols:
+                    return None
+                if any(r[1] != expected_date for r in rows):
+                    return None
+                complete = 0
+                for row in rows:
+                    values = row[2:5]
+                    if any(v is not None and not math.isfinite(float(v)) for v in values):
+                        return None
+                    complete += int(all(v is not None for v in values))
+                return {
+                    "trade_date": expected_date,
+                    "f10_coverage": {"symbols": len(rows), "complete": complete},
+                }
+
+            if module == "revenue":
+                rows = conn.execute(
+                    "SELECT stock_id,revenue_period,revenue,yoy_pct,mom_pct,"
+                    "first_observed_date,data_updated_date FROM stock_month_revenue_latest"
+                ).fetchall()
+                if not rows or {str(r[0]) for r in rows} != symbols:
+                    return None
+                if any(r[6] != expected_date for r in rows):
+                    return None
+                periods: dict[str, int] = {}
+                updated = 0
+                new_period_count = 0
+                for row in rows:
+                    _, period, revenue, yoy, mom, first_seen, _ = row
+                    for value in (revenue, yoy, mom):
+                        if value is not None and not math.isfinite(float(value)):
+                            return None
+                    if period is not None:
+                        period = str(period)
+                        if len(period) != 7 or period[4] != "-":
+                            return None
+                        periods[period] = periods.get(period, 0) + 1
+                        updated += 1
+                        new_period_count += int(first_seen == expected_date)
+                return {
+                    "data_updated_date": expected_date,
+                    "symbols": len(rows),
+                    "updated": updated,
+                    "period_counts": dict(sorted(periods.items())),
+                    "new_period_count": new_period_count,
+                }
+    except Exception:
+        # This is a best-effort read-only guard. Missing F10/table, locked or
+        # corrupt SQLite must fall through to the normal isolated sync path.
+        return None
+    return None
+
+
 def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
     """Opt-in adapter for the existing maintenance loop; always best-effort."""
     import os
@@ -711,6 +814,8 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             last_valid_reader=lambda module: _last_valid_date(db_path, module),
             target_count=target_count,
             upstream_gate=upstream_gate,
+            current_data_reader=lambda module, expected: _current_sync_summary(
+                db_path, f10_path, module, expected),
         )
     except BaseException as exc:
         print(f"[MARKET DATA MAINT] isolated failure type={type(exc).__name__}", flush=True)

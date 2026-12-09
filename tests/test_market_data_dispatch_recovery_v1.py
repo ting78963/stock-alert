@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
@@ -235,6 +236,113 @@ class MarketDataDispatchRecoveryTests(unittest.TestCase):
                                         "not-a-real-token", body={}, opener=denied)
         self.assertNotIn("not-a-real-token",
                          maintenance._safe_reason("github_actions_write_required"))
+
+    def test_current_database_is_authoritative_after_state_loss(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            sends, gates = [], []
+            summaries = {
+                "chip": {"trade_date": DAY, "f10_coverage": {"symbols": 2, "complete": 2}},
+                "revenue": {"data_updated_date": DAY, "symbols": 2, "updated": 2},
+            }
+            result = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: self.fail("current chip snapshot must not be fetched"),
+                revenue_update=lambda: self.fail("current revenue snapshot must not be fetched"),
+                sender=lambda card: sends.append(card) or True,
+                clock=lambda: 1000,
+                upstream_gate=lambda *args: gates.append(args) or self.fail("must not dispatch"),
+                current_data_reader=lambda module, _day: summaries[module],
+            )
+            self.assertEqual(result, "reported")
+            self.assertEqual(len(sends), 1)
+            self.assertEqual(gates, [])
+            persisted = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["modules"]["chip"]["status"], "done")
+            self.assertEqual(persisted["modules"]["revenue"]["status"], "done")
+
+    def test_only_missing_module_is_dispatched_and_synced(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            counts = {"chip": 0, "revenue": 0}
+            gate_seen = []
+            def gate(state, _local, _persist, eligible):
+                gate_seen.append((state["modules"]["chip"]["status"],
+                                  state["modules"]["revenue"]["status"], eligible))
+                return {"ready": {"revenue"}, "waiting": False,
+                        "reason": "workflow_success"}
+            result = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: counts.__setitem__("chip", counts["chip"] + 1),
+                revenue_update=lambda: counts.__setitem__("revenue", counts["revenue"] + 1)
+                                  or {"data_updated_date": DAY},
+                sender=lambda _card: True, clock=lambda: 1000,
+                upstream_gate=gate,
+                current_data_reader=lambda module, _day: (
+                    {"trade_date": DAY} if module == "chip" else None),
+            )
+            self.assertEqual(result, "reported")
+            self.assertEqual(counts, {"chip": 0, "revenue": 1})
+            self.assertEqual(gate_seen[0][0:2], ("done", "pending"))
+
+    def test_unverified_previously_done_data_is_reopened_for_sync(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            state_path.write_text(json.dumps({
+                "date": DAY, "modules": {
+                    "chip": {"status": "done", "attempts": 0, "summary": {"old": True}},
+                    "revenue": {"status": "done", "attempts": 0, "summary": {"old": True}},
+                },
+                "completion_report_status": "pending", "failure_report_status": "pending",
+            }), encoding="utf-8")
+            calls = []
+            def gate(state, _local, _persist, _eligible):
+                calls.append((state["modules"]["chip"]["status"],
+                              state["modules"]["revenue"]["status"]))
+                return {"ready": {"chip", "revenue"}, "waiting": False,
+                        "reason": "workflow_success"}
+            result = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: {"trade_date": DAY},
+                revenue_update=lambda: {"data_updated_date": DAY},
+                sender=lambda _card: True, clock=lambda: 1000,
+                upstream_gate=gate,
+                current_data_reader=lambda _module, _day: None,
+            )
+            self.assertEqual(result, "reported")
+            self.assertEqual(calls, [("pending", "pending")])
+
+    def test_read_only_sqlite_summary_requires_full_current_f10_coverage(self):
+        with tempfile.TemporaryDirectory() as temp:
+            f10 = Path(temp) / "f10.sqlite3"
+            db = Path(temp) / "latest.sqlite3"
+            with sqlite3.connect(f10) as conn:
+                conn.execute("CREATE TABLE member(symbol TEXT PRIMARY KEY)")
+                conn.executemany("INSERT INTO member VALUES(?)", [("2330",), ("6166",)])
+            conn.close()
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE chip_concentration_latest (stock_id TEXT PRIMARY KEY, trade_date TEXT, concentration_1d REAL, concentration_3d REAL, concentration_5d REAL)")
+                conn.executemany("INSERT INTO chip_concentration_latest VALUES(?,?,?,?,?)", [
+                    ("2330", DAY, -1.0, 0.0, None), ("6166", DAY, 1.0, 2.0, 3.0)])
+                conn.execute("CREATE TABLE stock_month_revenue_latest (stock_id TEXT PRIMARY KEY,revenue_period TEXT,revenue REAL,yoy_pct REAL,mom_pct REAL,first_observed_date TEXT,day_n INTEGER,data_updated_date TEXT,source TEXT)")
+                conn.executemany("INSERT INTO stock_month_revenue_latest VALUES(?,?,?,?,?,?,?,?,?)", [
+                    ("2330", "2026-10", 100.0, None, 2.0, DAY, 1, DAY, "official"),
+                    ("6166", None, None, None, None, None, None, DAY, None)])
+            conn.close()
+            chip = maintenance._current_sync_summary(str(db), str(f10), "chip", DAY)
+            revenue = maintenance._current_sync_summary(str(db), str(f10), "revenue", DAY)
+            self.assertEqual(chip["f10_coverage"], {"symbols": 2, "complete": 1})
+            self.assertEqual(revenue["symbols"], 2)
+            self.assertEqual(revenue["updated"], 1)
+            with sqlite3.connect(db) as conn:
+                conn.execute("DELETE FROM chip_concentration_latest WHERE stock_id='6166'")
+                conn.execute("UPDATE stock_month_revenue_latest SET data_updated_date='2026-12-08' WHERE stock_id='6166'")
+            conn.close()
+            self.assertIsNone(maintenance._current_sync_summary(str(db), str(f10), "chip", DAY))
+            self.assertIsNone(maintenance._current_sync_summary(str(db), str(f10), "revenue", DAY))
+
+    def test_upstream_cooldown_matches_five_minute_poll(self):
+        self.assertEqual(maintenance.UPSTREAM_COOLDOWN_SECONDS, 300)
 
 
 if __name__ == "__main__":
