@@ -108,11 +108,11 @@ class AdditionalMaintenanceIsolationTests(TestCase):
                 last_valid_reader=lambda name: "2026-12-04",
                 target_count=3,
             )
-        self.assertEqual(result, "reported")
+        self.assertEqual(result, "failure_reported")
         self.assertEqual(calls, {"chip": 1, "revenue": 1, "send": 1})
         state = json.loads(state_path.read_text(encoding="utf-8"))
-        self.assertEqual(state["modules"]["chip"]["status"], "failed")
-        self.assertEqual(state["modules"]["revenue"]["status"], "failed")
+        self.assertEqual(state["modules"]["chip"]["status"], "pending")
+        self.assertEqual(state["modules"]["revenue"]["status"], "pending")
         self.assertEqual(state["modules"]["chip"]["last_error"], "timeout")
         self.assertEqual(state["modules"]["revenue"]["last_error"], "isolated_module_failure")
         self.assertEqual(state["modules"]["chip"]["last_valid_date"], "2026-12-04")
@@ -128,8 +128,8 @@ class AdditionalMaintenanceIsolationTests(TestCase):
             revenue_update=lambda: {"symbols": 1, "updated": 1},
             sender=lambda card: False,
         )
-        self.assertEqual(daily_tick(**args), "report_failed")
-        self.assertEqual(daily_tick(**args), "already_finalized")
+        self.assertEqual(daily_tick(**args), "completion_report_failed")
+        self.assertEqual(daily_tick(**args), "report_already_attempted")
 
 
 
