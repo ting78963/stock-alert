@@ -9,11 +9,19 @@ from datetime import datetime
 import json
 from pathlib import Path
 import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
 MAX_ATTEMPTS = 7
 RETRY_SECONDS = 300
+MAX_WORKFLOW_DISPATCHES = 3
+MAX_JOB_RERUNS = 3
+UPSTREAM_COOLDOWN_SECONDS = 900
+EXHAUSTED_COOLDOWN_SECONDS = 1800
+GITHUB_TIMEOUT_SECONDS = 10
+WORKFLOW_FILE = "market-data-latest-once.yml"
 
 
 def _save_atomic(path: Path, obj: dict) -> None:
@@ -27,7 +35,11 @@ def _initial(day: str) -> dict:
     return {"day": day, "modules": {
         "chip": {"status": "pending", "attempts": 0},
         "revenue": {"status": "pending", "attempts": 0}},
-        "report_status": "pending", "calendar_attempts": 0,
+        "report_status": "pending", "failure_report_status": "pending",
+        "completion_report_status": "pending", "upstream_dispatches": 0,
+        "upstream_reruns": {"chip": 0, "revenue": 0},
+        "upstream_last_action_at": 0, "upstream_last_action": None,
+        "upstream_failures": 0, "calendar_attempts": 0,
         "calendar_status": "pending", "next_attempt_at": 0}
 
 
@@ -47,6 +59,31 @@ def _load(path: Path, day: str) -> dict:
         raise ValueError("maintenance_state_schema_invalid")
     if state.get("report_status") not in {"pending", "attempted", "sent", "failed", "skipped"}:
         raise ValueError("maintenance_report_state_invalid")
+    # Migrate same-day state written by the prior bounded-only coordinator.
+    state.setdefault("failure_report_status", "pending")
+    state.setdefault("completion_report_status", "pending")
+    state.setdefault("upstream_dispatches", 0)
+    state.setdefault("upstream_reruns", {"chip": 0, "revenue": 0})
+    state.setdefault("upstream_last_action_at", 0)
+    state.setdefault("upstream_last_action", None)
+    state.setdefault("upstream_failures", 0)
+    for module in modules.values():
+        if module.get("status") == "failed":
+            module["status"] = "pending"
+            module["attempts"] = 0
+            module["failure_rounds"] = max(1, int(module.get("failure_rounds", 0)))
+    if state.get("report_status") == "sent":
+        statuses = [m.get("status") for m in modules.values()]
+        if all(s in {"done", "closed"} for s in statuses):
+            state["completion_report_status"] = "sent"
+        else:
+            state["failure_report_status"] = "sent"
+    elif state.get("report_status") in {"attempted", "failed"}:
+        statuses = [m.get("status") for m in modules.values()]
+        if any(s == "pending" for s in statuses):
+            state["failure_report_status"] = state["report_status"]
+        elif all(s in {"done", "closed"} for s in statuses):
+            state["completion_report_status"] = state["report_status"]
     for item in modules.values():
         if not isinstance(item, dict) or item.get("status") not in {"pending", "done", "failed", "closed"}:
             raise ValueError("maintenance_module_state_invalid")
@@ -81,6 +118,9 @@ def _safe_reason(value: object) -> str:
         "sqlite_sync_failed", "f10_database_missing", "github_token_missing",
         "calendar_unknown", "timeout", "network_error",
         "module_update_failed", "isolated_module_failure",
+        "github_actions_write_required", "github_actions_read_required", "github_token_invalid",
+        "github_workflow_not_found", "github_dispatch_rejected",
+        "github_api_network_error", "github_api_http_error",
     }
     return code if code in allowed else "isolated_module_failure"
 
@@ -224,12 +264,157 @@ def _reason_code(exc: Exception) -> str:
         return "github_token_missing"
     if isinstance(exc, RuntimeError) and str(exc) == "module_update_failed":
         return "module_update_failed"
+    if isinstance(exc, RuntimeError):
+        safe_codes = {
+            "github_actions_write_required", "github_actions_read_required",
+            "github_token_invalid", "github_workflow_not_found",
+            "github_dispatch_rejected", "github_api_network_error",
+            "github_api_http_error",
+        }
+        if str(exc) in safe_codes:
+            return str(exc)
     return "isolated_module_failure"
+
+
+def _github_request(method: str, url: str, token: str, *, body: dict | None = None,
+                    timeout: int = GITHUB_TIMEOUT_SECONDS, opener=urlopen):
+    """Small GitHub REST client. Errors are reduced to safe codes by callers."""
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    request = Request(url, data=data, method=method, headers={
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+        "User-Agent": "stock-alert-market-maintenance",
+    })
+    try:
+        with opener(request, timeout=timeout) as response:
+            raw = response.read()
+            if response.status in {204, 202} or not raw:
+                return {}
+            return json.loads(raw.decode("utf-8"))
+    except HTTPError as exc:
+        status = getattr(exc, "code", None)
+        reason = ({401: "github_token_invalid",
+                   403: "github_actions_write_required" if method == "POST"
+                   else "github_actions_read_required",
+                   404: "github_workflow_not_found", 422: "github_dispatch_rejected"}
+                  .get(status, "github_api_http_error"))
+        raise RuntimeError(reason) from None
+    except (URLError, TimeoutError, OSError):
+        raise RuntimeError("github_api_network_error") from None
+
+
+def _run_is_taipei_day(run: dict, day: str) -> bool:
+    try:
+        created = datetime.fromisoformat(str(run["created_at"]).replace("Z", "+00:00"))
+        return created.astimezone(TPE).date().isoformat() == day
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: str = "main",
+                        *, now: datetime | None = None, request_json=None,
+                        persist=None, eligible_modules: set[str] | None = None) -> dict:
+    """Check today's producer run; dispatch once if absent; rerun only failed jobs.
+
+    A successful producer is not sufficient: caller still requires the existing
+    artifact validation and SQLite sync before a module becomes done.
+    """
+    if not token:
+        raise RuntimeError("github_token_missing")
+    request_json = request_json or (lambda method, url, body=None:
+        _github_request(method, url, token, body=body))
+    owner, name = repo.split("/", 1)
+    base = f"https://api.github.com/repos/{owner}/{name}"
+    workflow = base + f"/actions/workflows/{WORKFLOW_FILE}"
+    local_now = (now or datetime.now(TPE)).astimezone(TPE)
+    latest_day = state.get("day") or day
+    runs_data = request_json("GET", workflow + "/runs?per_page=100")
+    runs = [r for r in runs_data.get("workflow_runs", [])
+            if _run_is_taipei_day(r, latest_day)
+            and r.get("head_branch") == branch
+            and r.get("event") in {"schedule", "workflow_dispatch"}]
+    runs.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
+    pending_modules = {n for n, m in state["modules"].items()
+                       if m.get("status") == "pending"
+                       and (eligible_modules is None or n in eligible_modules)}
+    if not pending_modules:
+        return {"ready": set(), "waiting": False, "reason": "no_pending_modules"}
+
+    def dispatch_selected(modules: set[str]):
+        last_action = int(state.get("upstream_last_action_at") or 0)
+        now_epoch = int(local_now.timestamp())
+        if last_action and now_epoch - last_action < UPSTREAM_COOLDOWN_SECONDS:
+            return {"ready": set(), "waiting": True, "reason": "dispatch_cooldown"}
+        if int(state.get("upstream_dispatches", 0)) >= MAX_WORKFLOW_DISPATCHES:
+            return {"ready": set(), "waiting": True, "reason": "dispatch_budget_cooldown"}
+        # Persist before side effect. If HTTP response is lost, next tick queries
+        # runs first and respects the cooldown instead of blindly dispatching.
+        state["upstream_dispatches"] = int(state.get("upstream_dispatches", 0)) + 1
+        state["upstream_last_action_at"] = now_epoch
+        state["upstream_last_action"] = "dispatch"
+        if persist:
+            persist(state)
+        request_json("POST", workflow + "/dispatches", {
+            "ref": branch,
+            "inputs": {
+                "run_chip": "true" if "chip" in modules else "false",
+                "run_revenue": "true" if "revenue" in modules else "false",
+            },
+        })
+        return {"ready": set(), "waiting": True, "reason": "workflow_dispatched"}
+
+    if not runs:
+        return dispatch_selected(pending_modules)
+
+    run = runs[0]
+    status = run.get("status")
+    if status != "completed":
+        return {"ready": set(), "waiting": True, "reason": "workflow_running"}
+    jobs_data = request_json("GET", base + f"/actions/runs/{run['id']}/jobs?per_page=100")
+    jobs = jobs_data.get("jobs", [])
+    ready = {j.get("name") for j in jobs
+             if j.get("conclusion") == "success" and j.get("name") in pending_modules}
+    failed = [j for j in jobs if j.get("name") in pending_modules
+              and j.get("conclusion") in {"failure", "cancelled", "timed_out"}]
+    skipped = {j.get("name") for j in jobs
+               if j.get("name") in pending_modules and j.get("conclusion") == "skipped"}
+    if run.get("conclusion") == "success":
+        skipped |= pending_modules - ready
+        if not skipped:
+            return {"ready": ready, "waiting": False, "reason": "workflow_success"}
+        result = dispatch_selected(skipped)
+        result["ready"] = ready
+        return result
+    now_epoch = int(local_now.timestamp())
+    last_action = int(state.get("upstream_last_action_at") or 0)
+    if failed and (not last_action or now_epoch - last_action >= UPSTREAM_COOLDOWN_SECONDS):
+        job = failed[0]
+        module_name = job["name"]
+        reruns = state.setdefault("upstream_reruns", {"chip": 0, "revenue": 0})
+        if int(reruns.get(module_name, 0)) < MAX_JOB_RERUNS:
+            reruns[module_name] = int(reruns.get(module_name, 0)) + 1
+            state["upstream_last_action_at"] = now_epoch
+            state["upstream_last_action"] = "rerun:" + module_name
+            if persist:
+                persist(state)
+            request_json("POST", base + f"/actions/jobs/{job['id']}/rerun", {})
+            return {"ready": ready, "waiting": True, "reason": "failed_job_rerun"}
+    if failed and last_action and now_epoch - last_action < UPSTREAM_COOLDOWN_SECONDS:
+        return {"ready": ready, "waiting": True, "reason": "failed_job_cooldown"}
+    if skipped:
+        result = dispatch_selected(skipped)
+        result["ready"] = ready
+        return result
+    return {"ready": ready, "waiting": bool(pending_modules - ready),
+            "reason": "workflow_failed_no_safe_retry"}
 
 
 def daily_tick(now: datetime, *, state_path, is_trading_day,
                chip_update, revenue_update, sender, clock=time.time,
-               last_valid_reader=None, target_count: int = 0) -> str:
+               last_valid_reader=None, target_count: int = 0,
+               upstream_gate=None) -> str:
     """One maintenance step. Failures are isolated; caller's scanner is untouched."""
     if now.tzinfo is None:
         return "timezone_unknown"
@@ -242,8 +427,6 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
         state = _load(path, day)
     except Exception:
         return "state_error_isolated"
-    if state["report_status"] != "pending":
-        return "already_finalized"
     if int(state.get("next_attempt_at", 0)) > int(clock()):
         return "retry_wait"
 
@@ -256,7 +439,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
         trading = None
         state.update(calendar_status="unknown", calendar_attempts=
                      int(state.get("calendar_attempts", 0)) + 1)
-        state["modules"]["chip"].update(status="failed", last_error="calendar_unknown")
+        state["modules"]["chip"].update(status="pending", last_error="calendar_unknown")
         if last_valid_reader is not None:
             try:
                 last_date = last_valid_reader("chip")
@@ -264,20 +447,79 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                 state["modules"]["chip"]["old_data_retained"] = bool(last_date)
             except Exception:
                 state["modules"]["chip"]["old_data_retained"] = False
+        state["next_attempt_at"] = int(clock()) + RETRY_SECONDS
     else:
         state.update(calendar_status="open" if trading else "closed", calendar_attempts=0)
+        if trading:
+            state["modules"]["chip"].pop("last_error", None)
         if not trading:
             state["modules"]["chip"].update(status="closed", summary=None)
+
+    pending_names = {name for name, module in state["modules"].items()
+                     if module["status"] == "pending"}
+    ready_names = set(pending_names)
+    if pending_names and upstream_gate is not None:
+        try:
+            eligible = {"revenue"} if trading is None else {"chip", "revenue"}
+            gate = upstream_gate(
+                state, local, lambda _state=None: _save_atomic(path, state), eligible)
+            ready_names = set(gate.get("ready", set()))
+            state["upstream_failures"] = 0
+            state.pop("upstream_last_error", None)
+            if gate.get("waiting") and not ready_names:
+                if gate.get("reason") not in {"workflow_running", "workflow_dispatched",
+                                               "dispatch_cooldown", "failed_job_rerun",
+                                               "failed_job_cooldown",
+                                               }:
+                    state["upstream_failures"] = int(state.get("upstream_failures", 0)) + 1
+                    state["upstream_last_error"] = gate.get("reason", "module_update_failed")
+                    safe_error = _safe_reason(state["upstream_last_error"])
+                    for name in eligible:
+                        module = state["modules"][name]
+                        if module.get("status") == "pending":
+                            module["last_error"] = safe_error
+                state["next_attempt_at"] = int(clock()) + UPSTREAM_COOLDOWN_SECONDS
+                _save_atomic(path, state)
+                if (int(state.get("upstream_failures", 0)) >= MAX_ATTEMPTS
+                        or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS):
+                    state["upstream_failures"] = 0
+                    state["calendar_attempts"] = 0
+                    state["next_attempt_at"] = int(clock()) + EXHAUSTED_COOLDOWN_SECONDS
+                    _save_atomic(path, state)
+                    return _send_status_report(
+                        state, path, day, local, sender, target_count,
+                        kind="failure",
+                        chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
+                        revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
+                return "upstream_wait"
+        except Exception as exc:
+            state["upstream_failures"] = int(state.get("upstream_failures", 0)) + 1
+            state["upstream_last_error"] = _safe_reason(_reason_code(exc))
+            for name in eligible:
+                module = state["modules"][name]
+                if module.get("status") == "pending":
+                    module["last_error"] = state["upstream_last_error"]
+            state["next_attempt_at"] = int(clock()) + UPSTREAM_COOLDOWN_SECONDS
+            _save_atomic(path, state)
+            if (int(state["upstream_failures"]) >= MAX_ATTEMPTS
+                    or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS):
+                state["upstream_failures"] = 0
+                state["calendar_attempts"] = 0
+                state["next_attempt_at"] = int(clock()) + EXHAUSTED_COOLDOWN_SECONDS
+                _save_atomic(path, state)
+                return _send_status_report(
+                    state, path, day, local, sender, target_count,
+                    kind="failure",
+                    chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
+                    revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
+            return "upstream_error_retry"
 
     module_runners = {"chip": chip_update, "revenue": revenue_update}
     for name, runner in module_runners.items():
         module = state["modules"][name]
         if name == "chip" and trading is not True:
             continue
-        if module["status"] in {"done", "failed"}:
-            continue
-        if int(module["attempts"]) >= MAX_ATTEMPTS:
-            module["status"] = "failed"
+        if module["status"] != "pending" or name not in ready_names:
             continue
         module["attempts"] = int(module["attempts"]) + 1
         _save_atomic(path, state)  # durable attempt-before-side-effect
@@ -290,8 +532,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             module.pop("last_error", None)
             module["old_data_retained"] = False
         except Exception as exc:
-            module.update(status="pending" if module["attempts"] < MAX_ATTEMPTS else "failed",
-                          last_error=_safe_reason(_reason_code(exc)))
+            module.update(status="pending", last_error=_safe_reason(_reason_code(exc)))
             if last_valid_reader is not None:
                 try:
                     last_date = last_valid_reader(name)
@@ -300,30 +541,68 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                 except Exception:
                     module["last_valid_date"] = None
                     module["old_data_retained"] = False
+            if module["attempts"] >= MAX_ATTEMPTS:
+                module["attempts"] = 0
+                module["failure_rounds"] = int(module.get("failure_rounds", 0)) + 1
+                module["last_failure_at"] = int(clock())
         _save_atomic(path, state)
 
     pending = [m for m in state["modules"].values() if m["status"] == "pending"]
     if pending:
-        state["next_attempt_at"] = int(clock()) + RETRY_SECONDS
+        exhausted = any(int(m.get("failure_rounds", 0)) > 0
+                        and int(m.get("attempts", 0)) == 0
+                        and int(clock()) - int(m.get("last_failure_at", 0)) < 60
+                        for m in pending)
+        state["next_attempt_at"] = int(clock()) + (
+            EXHAUSTED_COOLDOWN_SECONDS if exhausted else RETRY_SECONDS)
         _save_atomic(path, state)
+        failure_due = (any(int(m.get("failure_rounds", 0)) > 0 for m in pending)
+                       or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS)
+        if failure_due and state.get("failure_report_status") == "pending":
+            return _send_status_report(
+                state, path, day, local, sender, target_count,
+                kind="failure",
+                chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
+                revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
         return "module_retry"
 
+    return _send_status_report(
+        state, path, day, local, sender, target_count,
+        kind="completion",
+        chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
+        revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
+
+
+def _module_report_status(module: dict, trading, name: str) -> str:
+    if name == "chip" and trading is False:
+        return "休市・無須更新"
+    if name == "chip" and trading is None:
+        return "日曆未確認"
+    if module.get("status") == "done":
+        return "已更新"
+    if module.get("status") == "closed":
+        return "休市・無須更新"
+    return "更新失敗" if module.get("last_error") else "更新中"
+
+
+def _send_status_report(state: dict, path: Path, day: str, local: datetime,
+                        sender, target_count: int, *, kind: str,
+                        chip_status: str, revenue_status: str) -> str:
+    key = "failure_report_status" if kind == "failure" else "completion_report_status"
+    if state.get(key) != "pending":
+        return "report_already_attempted"
+    state[key] = "attempted"
     state["report_status"] = "attempted"
-    _save_atomic(path, state)  # ambiguous LINE result is never blindly resent
-    chip_state = state["modules"]["chip"]
-    chip_label = ("已更新" if chip_state["status"] == "done" else
-                  "休市・無須更新" if chip_state["status"] == "closed" else
-                  "日曆未確認" if chip_state.get("last_error") == "calendar_unknown" else
-                  "更新失敗")
-    revenue_state = state["modules"]["revenue"]
-    revenue_label = "已更新" if revenue_state["status"] == "done" else "更新失敗"
-    chip_state = state["modules"]["chip"]
+    _save_atomic(path, state)  # ambiguous LINE response is never blindly resent
+    chip_state, revenue_state = state["modules"]["chip"], state["modules"]["revenue"]
     card = build_flex(
-        day, chip_label, chip_state.get("summary"),
-        revenue_label, revenue_state.get("summary"),
+        day, chip_status, chip_state.get("summary"),
+        revenue_status, revenue_state.get("summary"),
         completed_at=local.strftime("%H:%M"),
-        chip_error=chip_state.get("last_error"),
-        revenue_error=revenue_state.get("last_error"),
+        chip_error=chip_state.get("last_error") or (
+            state.get("upstream_last_error") if chip_state.get("status") == "pending" else None),
+        revenue_error=revenue_state.get("last_error") or (
+            state.get("upstream_last_error") if revenue_state.get("status") == "pending" else None),
         chip_last_valid_date=chip_state.get("last_valid_date"),
         revenue_last_valid_date=revenue_state.get("last_valid_date"),
         chip_old_data_retained=bool(chip_state.get("old_data_retained")),
@@ -335,12 +614,14 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
         if sent is False:
             raise RuntimeError("maintenance_send_failed")
     except Exception:
+        state[key] = "failed"
         state["report_status"] = "failed"
         _save_atomic(path, state)
-        return "report_failed"
+        return "failure_report_failed" if kind == "failure" else "completion_report_failed"
+    state[key] = "sent"
     state["report_status"] = "sent"
     _save_atomic(path, state)
-    return "reported"
+    return "failure_reported" if kind == "failure" else "reported"
 
 
 def _last_valid_date(db_path: str, module: str) -> str | None:
@@ -410,6 +691,17 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
                 db_path, f10_path, repo, revenue_name, token, date_value,
                 branch=branch, timeout=30)
 
+        def upstream_gate(state, local_now, persist, eligible):
+            if not token:
+                # Existing artifact adapters will record the isolated missing
+                # credential without making a GitHub request.
+                return {"ready": {"chip", "revenue"}, "waiting": False,
+                        "reason": "artifact_only_no_dispatch_token"}
+            return coordinate_upstream(
+                state, local_now.date().isoformat(), token, repo, "main",
+                now=local_now, persist=persist, eligible_modules=eligible,
+            )
+
         return daily_tick(
             now or datetime.now(TPE),
             state_path=Path(worker_globals["STATE_ROOT"]) / "daily_maintenance_state" / "market_data_state.json",
@@ -418,6 +710,7 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             sender=lambda card: send_flex(card, environ=env),
             last_valid_reader=lambda module: _last_valid_date(db_path, module),
             target_count=target_count,
+            upstream_gate=upstream_gate,
         )
     except BaseException as exc:
         print(f"[MARKET DATA MAINT] isolated failure type={type(exc).__name__}", flush=True)

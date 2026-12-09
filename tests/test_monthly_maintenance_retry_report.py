@@ -104,13 +104,34 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
             self.advance_retry()
             result = self.tick(lambda: {"trade_date": DAY}, revenue,
                                last_valid_reader=lambda module: "2026-12-04" if module == "revenue" else None)
-        self.assertEqual(result, "reported")
+        self.assertEqual(result, "failure_reported")
         revenue_state = self.state()["modules"]["revenue"]
-        self.assertEqual(revenue_state["status"], "failed")
+        self.assertEqual(revenue_state["status"], "pending")
         self.assertEqual(revenue_state["last_error"], "artifact_invalid")
         self.assertEqual(revenue_state["last_valid_date"], "2026-12-04")
         self.assertTrue(revenue_state["old_data_retained"])
         self.assertIn("上次有效資料：2026-12-04", json.dumps(self.cards[-1], ensure_ascii=False))
+        self.assertEqual(revenue_state["status"], "pending")
+        self.assertEqual(revenue_state["attempts"], 0)
+        self.assertEqual(revenue_state["failure_rounds"], 1)
+
+        # Failure notice does not finalize the day. A later successful sync is
+        # reported once as completion without retrying the already done module.
+        self.now += maintenance.EXHAUSTED_COOLDOWN_SECONDS
+        self.assertEqual(
+            self.tick(lambda: self.fail_unexpected(), lambda: {
+                "data_updated_date": DAY, "symbols": 1, "updated": 1}),
+            "reported",
+        )
+        final = self.state()
+        self.assertEqual(final["modules"]["revenue"]["status"], "done")
+        self.assertEqual(final["failure_report_status"], "sent")
+        self.assertEqual(final["completion_report_status"], "sent")
+        self.assertEqual(len(self.cards), 2)
+
+    @staticmethod
+    def fail_unexpected():
+        raise AssertionError("completed chip module must not be called again")
 
     def test_chip_success_revenue_failure_is_isolated(self):
         result = self.tick(lambda: {"trade_date": DAY},
@@ -143,6 +164,39 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
         self.assertIn("12", rendered)
         self.assertNotIn("異常：", rendered)
         self.assertIn("部分股票缺值", rendered)
+
+    def test_legacy_failed_day_state_is_migrated_to_resumable_pending(self):
+        legacy = {
+            "day": DAY,
+            "modules": {
+                "chip": {"status": "done", "attempts": 1},
+                "revenue": {"status": "failed", "attempts": maintenance.MAX_ATTEMPTS,
+                            "last_error": "artifact_invalid"},
+            },
+            "report_status": "sent", "calendar_attempts": 0,
+            "calendar_status": "open", "next_attempt_at": 0,
+        }
+        self.state_path.write_text(json.dumps(legacy), encoding="utf-8")
+        migrated = maintenance._load(self.state_path, DAY)
+        self.assertEqual(migrated["modules"]["revenue"]["status"], "pending")
+        self.assertEqual(migrated["modules"]["revenue"]["attempts"], 0)
+        self.assertEqual(migrated["modules"]["revenue"]["failure_rounds"], 1)
+        self.assertEqual(migrated["failure_report_status"], "sent")
+        self.assertEqual(migrated["completion_report_status"], "pending")
+
+    def test_legacy_ambiguous_completion_report_is_not_resent(self):
+        legacy = {
+            "day": DAY,
+            "modules": {
+                "chip": {"status": "done", "attempts": 1},
+                "revenue": {"status": "done", "attempts": 1},
+            },
+            "report_status": "failed", "calendar_attempts": 0,
+            "calendar_status": "open", "next_attempt_at": 0,
+        }
+        self.state_path.write_text(json.dumps(legacy), encoding="utf-8")
+        migrated = maintenance._load(self.state_path, DAY)
+        self.assertEqual(migrated["completion_report_status"], "failed")
 
 
 if __name__ == "__main__":

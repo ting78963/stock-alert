@@ -46,7 +46,9 @@ class MarketDataWorkerHookIsolationTests(unittest.TestCase):
             }
             with patch.dict(sys.modules, modules), patch.dict(
                 os.environ, {"SNOWYOWL_MARKET_DATA_SYNC_ENABLED": "1"}, clear=False
-            ):
+            ), patch("research.monthly_maintenance_report_v1.coordinate_upstream",
+                     return_value={"ready": {"chip", "revenue"}, "waiting": False,
+                                   "reason": "mock_ready"}):
                 if token is None:
                     os.environ.pop("SNOWYOWL_GITHUB_TOKEN", None)
                 else:

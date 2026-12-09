@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from research import monthly_maintenance_report_v1 as maintenance
+
+
+TPE = ZoneInfo("Asia/Taipei")
+DAY = "2026-12-09"
+NOW = datetime(2026, 12, 9, 21, 10, tzinfo=TPE)
+
+
+def _run(status="queued", conclusion=None):
+    return {"id": 31, "created_at": "2026-12-09T13:05:00Z",
+            "head_branch": "main", "event": "workflow_dispatch",
+            "status": status, "conclusion": conclusion}
+
+
+class MarketDataDispatchRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.state = maintenance._initial(DAY)
+        self.calls = []
+
+    def request(self, runs=None, jobs=None):
+        def call(method, url, body=None):
+            self.calls.append((method, url, body))
+            if method == "POST":
+                return {}
+            if "/jobs?" in url:
+                return {"jobs": jobs or []}
+            return {"workflow_runs": runs or []}
+        return call
+
+    def test_no_run_dispatches_once_and_persists_before_side_effect(self):
+        snapshots = []
+        def persist(state):
+            snapshots.append((state["upstream_dispatches"], state["upstream_last_action"]))
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(), persist=persist)
+        self.assertEqual(result["reason"], "workflow_dispatched")
+        self.assertEqual(snapshots, [(1, "dispatch")])
+        post = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual(len(post), 1)
+        self.assertEqual(post[0][2]["inputs"], {"run_chip": "true", "run_revenue": "true"})
+        # Restart from the persisted dict; a missing run is not blindly re-dispatched
+        # during the cooldown window.
+        again = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request())
+        self.assertEqual(again["reason"], "dispatch_cooldown")
+        self.assertEqual(len([c for c in self.calls if c[0] == "POST"]), 1)
+
+    def test_running_workflow_is_never_duplicated(self):
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(runs=[_run()]))
+        self.assertEqual(result["reason"], "workflow_running")
+        self.assertEqual([c for c in self.calls if c[0] == "POST"], [])
+
+    def test_dispatch_can_select_revenue_only_on_chip_holiday(self):
+        self.state["modules"]["chip"].update(status="closed", summary=None)
+        self.state["modules"]["revenue"].update(status="pending")
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request())
+        post = [c for c in self.calls if c[0] == "POST"][0]
+        self.assertEqual(result["reason"], "workflow_dispatched")
+        self.assertEqual(post[2]["inputs"], {"run_chip": "false", "run_revenue": "true"})
+
+    def test_calendar_unknown_never_dispatches_chip_job(self):
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(), eligible_modules={"revenue"})
+        post = [c for c in self.calls if c[0] == "POST"][0]
+        self.assertEqual(result["reason"], "workflow_dispatched")
+        self.assertEqual(post[2]["inputs"], {"run_chip": "false", "run_revenue": "true"})
+
+    def test_only_failed_module_job_is_rerun(self):
+        self.state["modules"]["chip"].update(status="done", summary={"ok": True})
+        self.state["modules"]["revenue"].update(status="pending")
+        jobs = [
+            {"id": 41, "name": "chip", "conclusion": "success"},
+            {"id": 42, "name": "revenue", "conclusion": "failure"},
+        ]
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(runs=[_run("completed", "failure")], jobs=jobs))
+        posts = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual(result["reason"], "failed_job_rerun")
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(posts[0][1].endswith("/actions/jobs/42/rerun"))
+        self.assertEqual(self.state["upstream_reruns"]["revenue"], 1)
+
+    def test_completed_workflow_returns_only_successful_module(self):
+        self.state["modules"]["chip"].update(status="done")
+        jobs = [
+            {"id": 41, "name": "chip", "conclusion": "success"},
+            {"id": 42, "name": "revenue", "conclusion": "success"},
+        ]
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(runs=[_run("completed", "success")], jobs=jobs))
+        self.assertEqual(result["ready"], {"revenue"})
+        self.assertFalse(result["waiting"])
+        self.assertEqual([c for c in self.calls if c[0] == "POST"], [])
+
+    def test_other_branch_and_previous_taipei_day_runs_are_ignored(self):
+        other_branch = dict(_run(), id=22, head_branch="codex/test")
+        previous_local_day = dict(_run(), id=23, created_at="2026-12-08T15:59:00Z")
+        result = maintenance.coordinate_upstream(
+            self.state, DAY, "not-a-real-token", "owner/private",
+            now=NOW, request_json=self.request(runs=[other_branch, previous_local_day]))
+        self.assertEqual(result["reason"], "workflow_dispatched")
+        posts = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual(len(posts), 1)
+
+    def test_successful_producer_but_failed_sync_retries_sync_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            clock = [1000]
+            counts = {"chip": 0, "revenue": 0}
+            send_count = []
+            def gate(_state, _local, _persist, _eligible):
+                return {"ready": {"chip", "revenue"}, "waiting": False,
+                        "reason": "workflow_success"}
+            def chip():
+                counts["chip"] += 1
+                return {"trade_date": DAY}
+            def revenue_fail_once():
+                counts["revenue"] += 1
+                if counts["revenue"] == 1:
+                    raise RuntimeError("isolated sync failure")
+                return {"data_updated_date": DAY}
+            first = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=chip, revenue_update=revenue_fail_once,
+                sender=lambda card: send_count.append(card) or True,
+                clock=lambda: clock[0], upstream_gate=gate)
+            self.assertEqual(first, "module_retry")
+            clock[0] += maintenance.RETRY_SECONDS
+            second = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=chip, revenue_update=revenue_fail_once,
+                sender=lambda card: send_count.append(card) or True,
+                clock=lambda: clock[0], upstream_gate=gate)
+            self.assertEqual(second, "reported")
+            self.assertEqual(counts, {"chip": 1, "revenue": 2})
+            self.assertEqual(len(send_count), 1)
+
+    def test_daily_tick_waits_for_producer_then_syncs_and_recovers_completion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            now_epoch = [1000]
+            sender_calls = []
+            gate_states = iter([
+                {"ready": set(), "waiting": True, "reason": "workflow_dispatched"},
+                {"ready": {"chip", "revenue"}, "waiting": False, "reason": "workflow_success"},
+            ])
+            def gate(_state, _local, _persist, _eligible):
+                return next(gate_states)
+            def revenue_fail():
+                raise RuntimeError("synthetic")
+            first = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: {"trade_date": DAY},
+                revenue_update=revenue_fail,
+                sender=lambda card: sender_calls.append(card) or True,
+                clock=lambda: now_epoch[0], upstream_gate=gate)
+            self.assertEqual(first, "upstream_wait")
+            self.assertEqual(sender_calls, [])
+            now_epoch[0] += maintenance.UPSTREAM_COOLDOWN_SECONDS
+            second = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: {"trade_date": DAY},
+                revenue_update=lambda: {"data_updated_date": DAY},
+                sender=lambda card: sender_calls.append(card) or True,
+                clock=lambda: now_epoch[0], upstream_gate=gate)
+            self.assertEqual(second, "reported")
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["modules"]["chip"]["status"], "done")
+            self.assertEqual(state["modules"]["revenue"]["status"], "done")
+            self.assertEqual(len(sender_calls), 1)
+
+    def test_holiday_skips_chip_and_still_runs_revenue(self):
+        with tempfile.TemporaryDirectory() as temp:
+            calls = {"chip": 0, "revenue": 0}
+            now_epoch = [1000]
+            result = maintenance.daily_tick(
+                NOW, state_path=Path(temp) / "state.json",
+                is_trading_day=lambda _d: False,
+                chip_update=lambda: calls.__setitem__("chip", calls["chip"] + 1),
+                revenue_update=lambda: calls.__setitem__("revenue", calls["revenue"] + 1)
+                                  or {"data_updated_date": DAY},
+                sender=lambda _card: True, clock=lambda: now_epoch[0])
+            self.assertEqual(result, "reported")
+            self.assertEqual(calls, {"chip": 0, "revenue": 1})
+
+    def test_render_restart_preserves_dispatch_cooldown(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            def gate(state, local, persist, eligible):
+                return maintenance.coordinate_upstream(
+                    state, DAY, "not-a-real-token", "owner/private",
+                    now=local, request_json=self.request(), persist=persist,
+                    eligible_modules=eligible)
+            clock = [int(NOW.timestamp())]
+            first = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: self.fail("must wait for Actions"),
+                revenue_update=lambda: self.fail("must wait for Actions"),
+                sender=lambda _card: True, clock=lambda: clock[0], upstream_gate=gate)
+            self.assertEqual(first, "upstream_wait")
+            persisted = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["upstream_dispatches"], 1)
+            second = maintenance.daily_tick(
+                NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: self.fail("must wait for Actions"),
+                revenue_update=lambda: self.fail("must wait for Actions"),
+                sender=lambda _card: True, clock=lambda: clock[0], upstream_gate=gate)
+            self.assertEqual(second, "retry_wait")
+            self.assertEqual(len([c for c in self.calls if c[0] == "POST"]), 1)
+
+    def test_action_write_denial_has_safe_diagnostic(self):
+        from urllib.error import HTTPError
+        def denied(_request, timeout):
+            raise HTTPError("https://api.github.com", 403, "denied", {}, None)
+        with self.assertRaisesRegex(RuntimeError, "github_actions_write_required"):
+            maintenance._github_request("POST", "https://api.github.com/test",
+                                        "not-a-real-token", body={}, opener=denied)
+        self.assertNotIn("not-a-real-token",
+                         maintenance._safe_reason("github_actions_write_required"))
+
+
+if __name__ == "__main__":
+    unittest.main()
