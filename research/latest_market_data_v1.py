@@ -340,8 +340,10 @@ def pull_latest_revenue_artifact_and_sync(db_path: str | Path, f10_db_path: str 
     """Download one current JSON result artifact; never transfer history to Render."""
     import zipfile
     from io import BytesIO
-    from research.snowyowl_chip_artifact_transport_v1 import latest_artifact_id
-    from research.month_revenue_artifact_v1 import download_archive
+    from research.snowyowl_chip_artifact_transport_v1 import (
+        ArtifactTransportError, latest_artifact_id,
+    )
+    from research.month_revenue_artifact_v1 import RevenueArtifactError, download_archive
     from research.snowyowl_chip_sync_v1 import load_f10_symbols
 
     try:
@@ -361,7 +363,9 @@ def pull_latest_revenue_artifact_and_sync(db_path: str | Path, f10_db_path: str 
         result = sync_revenue_latest(db_path, payload, expected_date, symbols)
         return {**result, "artifact_id": artifact_id, "artifact_bytes": len(raw),
                 "payload_bytes": len(payload_raw)}
-    except LatestDataError:
+    except (LatestDataError, ArtifactTransportError, RevenueArtifactError):
         raise
+    except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError):
+        raise LatestDataError("revenue_artifact_payload_invalid") from None
     except Exception:
         raise LatestDataError("revenue_artifact_or_sync_failed") from None

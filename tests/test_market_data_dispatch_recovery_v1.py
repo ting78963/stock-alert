@@ -4,7 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -343,6 +343,136 @@ class MarketDataDispatchRecoveryTests(unittest.TestCase):
 
     def test_upstream_cooldown_matches_five_minute_poll(self):
         self.assertEqual(maintenance.UPSTREAM_COOLDOWN_SECONDS, 300)
+
+    def test_dispatch_budget_rolls_over_and_can_retry_after_failure(self):
+        state = maintenance._initial(DAY)
+        state["upstream_budget_started_at"] = int(NOW.timestamp())
+        state["upstream_dispatches"] = maintenance.MAX_WORKFLOW_DISPATCHES
+        state["upstream_reruns"] = {"chip": 3, "revenue": 3}
+        first = maintenance.coordinate_upstream(
+            state, DAY, "opaque", "owner/private", now=NOW,
+            request_json=self.request())
+        self.assertEqual(first["reason"], "retry_budget_cooldown")
+        self.assertGreaterEqual(first["retry_after_seconds"], 3500)
+        self.assertEqual([c for c in self.calls if c[0] == "POST"], [])
+
+        later = NOW + timedelta(seconds=maintenance.UPSTREAM_RETRY_WINDOW_SECONDS + 1)
+        second = maintenance.coordinate_upstream(
+            state, DAY, "opaque", "owner/private", now=later,
+            request_json=self.request())
+        self.assertEqual(second["reason"], "workflow_dispatched")
+        self.assertEqual(state["upstream_dispatches"], 1)
+        self.assertEqual(state["upstream_reruns"], {"chip": 0, "revenue": 0})
+
+    def test_exhausted_job_reruns_start_new_run_for_only_failed_module(self):
+        state = maintenance._initial(DAY)
+        state["modules"]["chip"].update(status="done", summary={"ok": True})
+        state["upstream_reruns"]["revenue"] = maintenance.MAX_JOB_RERUNS
+        state["upstream_budget_started_at"] = int(NOW.timestamp()) - 100
+        jobs = [
+            {"id": 41, "name": "chip", "conclusion": "success"},
+            {"id": 42, "name": "revenue", "conclusion": "failure"},
+        ]
+        result = maintenance.coordinate_upstream(
+            state, DAY, "opaque", "owner/private", now=NOW,
+            request_json=self.request(runs=[_run("completed", "failure")], jobs=jobs))
+        posts = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual(result["reason"], "workflow_dispatched")
+        self.assertEqual(posts[-1][2]["inputs"], {"run_chip": "false", "run_revenue": "true"})
+        self.assertEqual(state["modules"]["chip"]["status"], "done")
+
+    def test_successful_run_with_invalid_artifact_dispatches_only_rebuild(self):
+        state = maintenance._initial(DAY)
+        state["modules"]["chip"].update(status="done", summary={"ok": True})
+        state["modules"]["revenue"].update(
+            needs_upstream_refresh=True, producer_run_id=31, refresh_after_run_id=31)
+        jobs = [
+            {"id": 41, "name": "chip", "conclusion": "success"},
+            {"id": 42, "name": "revenue", "conclusion": "success"},
+        ]
+        first = maintenance.coordinate_upstream(
+            state, DAY, "opaque", "owner/private", now=NOW,
+            request_json=self.request(runs=[_run("completed", "success")], jobs=jobs))
+        posts = [c for c in self.calls if c[0] == "POST"]
+        self.assertEqual(first["reason"], "workflow_dispatched")
+        self.assertEqual(first["ready"], set())
+        self.assertEqual(posts[0][2]["inputs"], {"run_chip": "false", "run_revenue": "true"})
+        self.assertTrue(state["modules"]["revenue"]["needs_upstream_refresh"])
+        self.assertEqual(state["modules"]["chip"]["status"], "done")
+
+        new_run = dict(_run("completed", "success"), id=32)
+        later = NOW + timedelta(seconds=maintenance.UPSTREAM_COOLDOWN_SECONDS)
+        second = maintenance.coordinate_upstream(
+            state, DAY, "opaque", "owner/private", now=later,
+            request_json=self.request(runs=[new_run], jobs=jobs))
+        self.assertEqual(second["ready"], {"revenue"})
+        self.assertFalse(state["modules"]["revenue"].get("needs_upstream_refresh", False))
+
+    def test_artifact_rejection_requests_refresh_but_sqlite_failure_does_not(self):
+        from research.latest_market_data_v1 import LatestDataError
+        from research.snowyowl_chip_artifact_transport_v1 import ArtifactTransportError
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            gate = lambda *_args: {"ready": {"chip", "revenue"}, "waiting": False,
+                                   "reason": "workflow_success"}
+            common = dict(
+                now=NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                chip_update=lambda: {"trade_date": DAY},
+                sender=lambda _card: True, clock=lambda: 1000,
+                upstream_gate=gate,
+            )
+            def invalid_artifact():
+                raise ArtifactTransportError("no_usable_artifact_found")
+            maintenance.daily_tick(revenue_update=invalid_artifact, **common)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertTrue(state["modules"]["revenue"]["needs_upstream_refresh"])
+            self.assertEqual(state["modules"]["revenue"]["last_error"], "artifact_missing")
+
+            state_path.unlink()
+            def sqlite_failure():
+                raise LatestDataError("revenue_latest_sqlite_sync_failed")
+            maintenance.daily_tick(revenue_update=sqlite_failure, **common)
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertFalse(state["modules"]["revenue"].get("needs_upstream_refresh", False))
+            self.assertEqual(state["modules"]["revenue"]["last_error"], "sqlite_sync_failed")
+
+    def test_upstream_failures_count_unique_failed_attempts_and_can_recover(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "state.json"
+            clock = [1000]
+            sends = []
+            state = maintenance._initial(DAY)
+            state["upstream_failures"] = 4
+            maintenance._save_atomic(state_path, state)
+            def tick(gate):
+                return maintenance.daily_tick(
+                    NOW, state_path=state_path, is_trading_day=lambda _d: True,
+                    chip_update=lambda: {"trade_date": DAY},
+                    revenue_update=lambda: {"data_updated_date": DAY},
+                    sender=lambda card: sends.append(card) or True,
+                    clock=lambda: clock[0], upstream_gate=gate,
+                )
+            running = tick(lambda *_args: {"ready": set(), "waiting": True,
+                                           "reason": "workflow_running"})
+            self.assertEqual(running, "upstream_wait")
+            self.assertEqual(json.loads(state_path.read_text())["upstream_failures"], 4)
+
+            for attempt in range(1, maintenance.MAX_ATTEMPTS - 4 + 1):
+                clock[0] += maintenance.UPSTREAM_COOLDOWN_SECONDS
+                result = tick(lambda *_args, n=attempt: {
+                    "ready": set(), "waiting": True, "reason": "failed_job_rerun",
+                    "failure_id": f"31:{n}",
+                })
+            self.assertEqual(result, "failure_reported")
+            failed_state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(failed_state["failure_report_status"], "sent")
+            clock[0] += maintenance.EXHAUSTED_COOLDOWN_SECONDS
+            recovered = tick(lambda *_args: {"ready": {"chip", "revenue"},
+                                             "waiting": False, "reason": "workflow_success"})
+            self.assertEqual(recovered, "reported")
+            complete = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(complete["completion_report_status"], "sent")
+            self.assertEqual(len(sends), 2)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
         self.assertEqual(self.tick(lambda: {"trade_date": DAY},
                                    lambda: (_ for _ in ()).throw(ArtifactTransportError("private detail"))), "module_retry")
         before = self.state()["modules"]["revenue"]
-        self.assertEqual(before["last_error"], "artifact_invalid")
+        self.assertEqual(before["last_error"], "artifact_download_failed")
         self.assertFalse(before.get("old_data_retained", False))
         self.advance_retry()
         self.assertEqual(self.tick(lambda: {"trade_date": DAY},
@@ -107,7 +107,7 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
         self.assertEqual(result, "failure_reported")
         revenue_state = self.state()["modules"]["revenue"]
         self.assertEqual(revenue_state["status"], "pending")
-        self.assertEqual(revenue_state["last_error"], "artifact_invalid")
+        self.assertEqual(revenue_state["last_error"], "artifact_download_failed")
         self.assertEqual(revenue_state["last_valid_date"], "2026-12-04")
         self.assertTrue(revenue_state["old_data_retained"])
         self.assertIn("上次有效資料：2026-12-04", json.dumps(self.cards[-1], ensure_ascii=False))

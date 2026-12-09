@@ -18,6 +18,7 @@ MAX_ATTEMPTS = 7
 RETRY_SECONDS = 300
 MAX_WORKFLOW_DISPATCHES = 3
 MAX_JOB_RERUNS = 3
+UPSTREAM_RETRY_WINDOW_SECONDS = 3600
 UPSTREAM_COOLDOWN_SECONDS = 300
 EXHAUSTED_COOLDOWN_SECONDS = 1800
 GITHUB_TIMEOUT_SECONDS = 10
@@ -38,8 +39,10 @@ def _initial(day: str) -> dict:
         "report_status": "pending", "failure_report_status": "pending",
         "completion_report_status": "pending", "upstream_dispatches": 0,
         "upstream_reruns": {"chip": 0, "revenue": 0},
+        "upstream_budget_started_at": 0,
         "upstream_last_action_at": 0, "upstream_last_action": None,
-        "upstream_failures": 0, "calendar_attempts": 0,
+        "upstream_failures": 0, "upstream_last_counted_failure_id": None,
+        "calendar_attempts": 0,
         "calendar_status": "pending", "next_attempt_at": 0}
 
 
@@ -64,9 +67,11 @@ def _load(path: Path, day: str) -> dict:
     state.setdefault("completion_report_status", "pending")
     state.setdefault("upstream_dispatches", 0)
     state.setdefault("upstream_reruns", {"chip": 0, "revenue": 0})
+    state.setdefault("upstream_budget_started_at", 0)
     state.setdefault("upstream_last_action_at", 0)
     state.setdefault("upstream_last_action", None)
     state.setdefault("upstream_failures", 0)
+    state.setdefault("upstream_last_counted_failure_id", None)
     for module in modules.values():
         if module.get("status") == "failed":
             module["status"] = "pending"
@@ -115,7 +120,9 @@ def _safe_reason(value: object) -> str:
     allowed = {
         "artifact_missing", "artifact_download_failed", "artifact_invalid",
         "artifact_date_mismatch", "artifact_integrity_failed",
-        "sqlite_sync_failed", "f10_database_missing", "github_token_missing",
+        "sqlite_sync_failed", "f10_database_missing", "current_data_unverified",
+        "upstream_workflow_failed",
+        "github_token_missing",
         "calendar_unknown", "timeout", "network_error",
         "module_update_failed", "isolated_module_failure",
         "github_actions_write_required", "github_actions_read_required", "github_token_invalid",
@@ -254,11 +261,43 @@ def _reason_code(exc: Exception) -> str:
         return "timeout"
     if name in {"URLError", "ConnectionError", "HTTPError"}:
         return "network_error"
+    detail = str(exc).split(":", 1)[0]
     if name == "ArtifactTransportError":
-        return "artifact_invalid"
+        if detail in {"no_usable_artifact_found", "artifact_list_missing",
+                      "github_artifact_http_404", "github_artifact_http_410"}:
+            return "artifact_missing"
+        if detail in {
+            "artifact_archive_invalid", "artifact_payload_invalid",
+            "artifact_payload_schema_invalid", "artifact_data_class_mismatch",
+            "artifact_size_limit_exceeded", "artifact_member_set_invalid",
+            "artifact_path_invalid", "artifact_compression_invalid",
+            "artifact_compression_ratio_exceeded",
+        }:
+            return "artifact_integrity_failed"
+        return detail if detail in {
+            "insecure_artifact_redirect", "artifact_redirect_rejected",
+            "github_artifact_http_429", "github_artifact_http_error",
+        } else "artifact_download_failed"
+    if name == "RevenueArtifactError":
+        return detail if detail.startswith("artifact_") else "artifact_download_failed"
     if name == "ChipSyncError":
+        if detail in {"target_database_missing", "target_database_unavailable",
+                      "target_table_schema_mismatch", "sqlite_transaction_failed"}:
+            return "sqlite_sync_failed"
+        if detail.startswith("source_date_") or detail.startswith("matrix_date_"):
+            return "artifact_date_mismatch"
+        if detail.startswith("f10_"):
+            return "f10_database_missing" if detail == "f10_database_missing" else "isolated_module_failure"
         return "artifact_integrity_failed"
     if name == "LatestDataError":
+        if detail in {"target_database_missing", "revenue_latest_sqlite_sync_failed"}:
+            return "sqlite_sync_failed"
+        if detail.startswith("revenue_row_date_") or detail in {
+            "invalid_data_date", "noncanonical_data_date", "refuse_stale_revenue_package",
+        }:
+            return "artifact_date_mismatch"
+        if detail == "revenue_artifact_or_sync_failed":
+            return "artifact_download_failed"
         return "artifact_integrity_failed"
     if isinstance(exc, RuntimeError) and str(exc) == "github_token_missing":
         return "github_token_missing"
@@ -274,6 +313,48 @@ def _reason_code(exc: Exception) -> str:
         if str(exc) in safe_codes:
             return str(exc)
     return "isolated_module_failure"
+
+
+def _requires_upstream_refresh(exc: Exception) -> bool:
+    """Return true only when the producer output itself is absent/rejected.
+
+    Network/download and local SQLite failures retry the same published package;
+    malformed, stale, or incomplete output requires a fresh producer run.
+    """
+    name = type(exc).__name__
+    detail = str(exc).split(":", 1)[0]
+    if name == "ArtifactTransportError":
+        return detail in {
+            "no_usable_artifact_found", "artifact_list_missing",
+            "github_artifact_http_404", "github_artifact_http_410",
+            "artifact_archive_invalid", "artifact_payload_invalid",
+            "artifact_payload_schema_invalid", "artifact_data_class_mismatch",
+            "artifact_size_limit_exceeded",
+            "artifact_member_set_invalid", "artifact_path_invalid",
+            "artifact_compression_invalid", "artifact_compression_ratio_exceeded",
+        }
+    if name == "RevenueArtifactError":
+        return detail in {
+            "artifact_member_set_invalid", "artifact_member_invalid",
+            "artifact_compression_ratio_exceeded", "artifact_manifest_too_large",
+            "artifact_manifest_invalid", "artifact_archive_invalid",
+            "artifact_database_too_large", "artifact_database_hash_mismatch",
+            "artifact_schema_invalid", "artifact_data_class_invalid",
+            "artifact_source_invalid", "artifact_identity_invalid",
+        }
+    if name == "ChipSyncError":
+        return detail not in {
+            "target_database_missing", "target_database_unavailable",
+            "target_table_schema_mismatch", "sqlite_transaction_failed",
+            "f10_database_missing", "f10_member_read_failed",
+            "f10_member_universe_invalid",
+        }
+    if name == "LatestDataError":
+        return detail not in {
+            "target_database_missing", "revenue_latest_sqlite_sync_failed",
+            "revenue_artifact_or_sync_failed",
+        }
+    return False
 
 
 def _github_request(method: str, url: str, token: str, *, body: dict | None = None,
@@ -316,7 +397,7 @@ def _run_is_taipei_day(run: dict, day: str) -> bool:
 def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: str = "main",
                         *, now: datetime | None = None, request_json=None,
                         persist=None, eligible_modules: set[str] | None = None) -> dict:
-    """Check today's producer run; dispatch once if absent; rerun only failed jobs.
+    """Check today's producer run; dispatch missing jobs; retry inside an hourly budget.
 
     A successful producer is not sufficient: caller still requires the existing
     artifact validation and SQLite sync before a module becomes done.
@@ -336,6 +417,19 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
             and r.get("head_branch") == branch
             and r.get("event") in {"schedule", "workflow_dispatch"}]
     runs.sort(key=lambda r: str(r.get("created_at", "")), reverse=True)
+    now_epoch = int(local_now.timestamp())
+    budget_started = int(state.get("upstream_budget_started_at") or 0)
+    if budget_started <= 0:
+        # Migrate older same-day states without restoring an exhausted lifetime cap.
+        budget_started = int(state.get("upstream_last_action_at") or now_epoch)
+        state["upstream_budget_started_at"] = budget_started
+    if now_epoch < budget_started or now_epoch - budget_started >= UPSTREAM_RETRY_WINDOW_SECONDS:
+        budget_started = now_epoch
+        state["upstream_budget_started_at"] = budget_started
+        state["upstream_dispatches"] = 0
+        state["upstream_reruns"] = {"chip": 0, "revenue": 0}
+    budget_retry_after = max(UPSTREAM_COOLDOWN_SECONDS,
+                             budget_started + UPSTREAM_RETRY_WINDOW_SECONDS - now_epoch)
     pending_modules = {n for n, m in state["modules"].items()
                        if m.get("status") == "pending"
                        and (eligible_modules is None or n in eligible_modules)}
@@ -343,17 +437,24 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
         return {"ready": set(), "waiting": False, "reason": "no_pending_modules"}
 
     def dispatch_selected(modules: set[str]):
+        if not modules:
+            return {"ready": set(), "waiting": False, "reason": "no_pending_modules"}
         last_action = int(state.get("upstream_last_action_at") or 0)
-        now_epoch = int(local_now.timestamp())
         if last_action and now_epoch - last_action < UPSTREAM_COOLDOWN_SECONDS:
-            return {"ready": set(), "waiting": True, "reason": "dispatch_cooldown"}
+            return {"ready": set(), "waiting": True, "reason": "dispatch_cooldown",
+                    "retry_after_seconds": UPSTREAM_COOLDOWN_SECONDS - (now_epoch - last_action)}
         if int(state.get("upstream_dispatches", 0)) >= MAX_WORKFLOW_DISPATCHES:
-            return {"ready": set(), "waiting": True, "reason": "dispatch_budget_cooldown"}
+            return {"ready": set(), "waiting": True, "reason": "retry_budget_cooldown",
+                    "retry_after_seconds": budget_retry_after}
         # Persist before side effect. If HTTP response is lost, next tick queries
         # runs first and respects the cooldown instead of blindly dispatching.
         state["upstream_dispatches"] = int(state.get("upstream_dispatches", 0)) + 1
         state["upstream_last_action_at"] = now_epoch
         state["upstream_last_action"] = "dispatch"
+        for name in modules:
+            module = state["modules"][name]
+            if module.get("needs_upstream_refresh"):
+                module.setdefault("refresh_after_run_id", int(runs[0]["id"]) if runs else 0)
         if persist:
             persist(state)
         request_json("POST", workflow + "/dispatches", {
@@ -381,14 +482,32 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
     skipped = {j.get("name") for j in jobs
                if j.get("name") in pending_modules and j.get("conclusion") == "skipped"}
     if run.get("conclusion") == "success":
+        current_run_id = int(run["id"])
+        refresh_waiting = set()
+        for name in pending_modules & ready:
+            module = state["modules"][name]
+            if module.get("needs_upstream_refresh"):
+                baseline = module.get("refresh_after_run_id")
+                if baseline is None:
+                    baseline = current_run_id
+                    module["refresh_after_run_id"] = current_run_id
+                if current_run_id <= int(baseline):
+                    ready.discard(name)
+                    refresh_waiting.add(name)
+                    continue
+                module.pop("needs_upstream_refresh", None)
+                module.pop("refresh_after_run_id", None)
+            module["producer_run_id"] = current_run_id
+        if persist and (ready or refresh_waiting):
+            persist(state)
         skipped |= pending_modules - ready
         if not skipped:
             return {"ready": ready, "waiting": False, "reason": "workflow_success"}
         result = dispatch_selected(skipped)
         result["ready"] = ready
         return result
-    now_epoch = int(local_now.timestamp())
     last_action = int(state.get("upstream_last_action_at") or 0)
+    failure_id = f"{run.get('id')}:{run.get('run_attempt', 1)}"
     if failed and (not last_action or now_epoch - last_action >= UPSTREAM_COOLDOWN_SECONDS):
         job = failed[0]
         module_name = job["name"]
@@ -400,15 +519,29 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
             if persist:
                 persist(state)
             request_json("POST", base + f"/actions/jobs/{job['id']}/rerun", {})
-            return {"ready": ready, "waiting": True, "reason": "failed_job_rerun"}
+            return {"ready": ready, "waiting": True, "reason": "failed_job_rerun",
+                    "failure_id": failure_id}
+        # A job that exhausted its rerun allowance gets a fresh workflow run
+        # after the same bounded hourly budget permits it.
+        result = dispatch_selected(pending_modules - ready)
+        result["failure_id"] = failure_id
+        return result
     if failed and last_action and now_epoch - last_action < UPSTREAM_COOLDOWN_SECONDS:
-        return {"ready": ready, "waiting": True, "reason": "failed_job_cooldown"}
+        return {"ready": ready, "waiting": True, "reason": "failed_job_cooldown",
+                "retry_after_seconds": UPSTREAM_COOLDOWN_SECONDS - (now_epoch - last_action),
+                "failure_id": failure_id}
     if skipped:
         result = dispatch_selected(skipped)
         result["ready"] = ready
+        result["failure_id"] = failure_id
         return result
-    return {"ready": ready, "waiting": bool(pending_modules - ready),
-            "reason": "workflow_failed_no_safe_retry"}
+    # Workflow-level cancellation/failure without a rerunnable job is recovered
+    # with a new run, but only for modules that remain pending.
+    if not (pending_modules - ready):
+        return {"ready": ready, "waiting": False, "reason": "workflow_jobs_ready"}
+    result = dispatch_selected(pending_modules - ready)
+    result["failure_id"] = failure_id
+    return result
 
 
 def daily_tick(now: datetime, *, state_path, is_trading_day,
@@ -486,13 +619,22 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             gate = upstream_gate(
                 state, local, lambda _state=None: _save_atomic(path, state), eligible)
             ready_names = set(gate.get("ready", set()))
-            state["upstream_failures"] = 0
-            state.pop("upstream_last_error", None)
+            failure_id = gate.get("failure_id")
+            if failure_id and failure_id != state.get("upstream_last_counted_failure_id"):
+                state["upstream_failures"] = int(state.get("upstream_failures", 0)) + 1
+                state["upstream_last_counted_failure_id"] = failure_id
+                state["upstream_last_error"] = "upstream_workflow_failed"
+                for name in eligible:
+                    if state["modules"][name].get("status") == "pending":
+                        state["modules"][name]["last_error"] = "upstream_workflow_failed"
+            if not gate.get("waiting"):
+                state["upstream_failures"] = 0
+                state.pop("upstream_last_error", None)
             if gate.get("waiting") and not ready_names:
                 if gate.get("reason") not in {"workflow_running", "workflow_dispatched",
                                                "dispatch_cooldown", "failed_job_rerun",
-                                               "failed_job_cooldown",
-                                               }:
+                                               "failed_job_cooldown", "retry_budget_cooldown",
+                                               } and not failure_id:
                     state["upstream_failures"] = int(state.get("upstream_failures", 0)) + 1
                     state["upstream_last_error"] = gate.get("reason", "module_update_failed")
                     safe_error = _safe_reason(state["upstream_last_error"])
@@ -500,7 +642,8 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                         module = state["modules"][name]
                         if module.get("status") == "pending":
                             module["last_error"] = safe_error
-                state["next_attempt_at"] = int(clock()) + UPSTREAM_COOLDOWN_SECONDS
+                retry_after = int(gate.get("retry_after_seconds") or UPSTREAM_COOLDOWN_SECONDS)
+                state["next_attempt_at"] = int(clock()) + max(UPSTREAM_COOLDOWN_SECONDS, retry_after)
                 _save_atomic(path, state)
                 if (int(state.get("upstream_failures", 0)) >= MAX_ATTEMPTS
                         or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS):
@@ -555,6 +698,13 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             module["old_data_retained"] = False
         except Exception as exc:
             module.update(status="pending", last_error=_safe_reason(_reason_code(exc)))
+            if _requires_upstream_refresh(exc):
+                module["needs_upstream_refresh"] = True
+                if module.get("producer_run_id") is not None:
+                    module["refresh_after_run_id"] = int(module["producer_run_id"])
+            else:
+                module.pop("needs_upstream_refresh", None)
+                module.pop("refresh_after_run_id", None)
             if last_valid_reader is not None:
                 try:
                     last_date = last_valid_reader(name)
@@ -579,7 +729,8 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             EXHAUSTED_COOLDOWN_SECONDS if exhausted else RETRY_SECONDS)
         _save_atomic(path, state)
         failure_due = (any(int(m.get("failure_rounds", 0)) > 0 for m in pending)
-                       or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS)
+                       or int(state.get("calendar_attempts", 0)) >= MAX_ATTEMPTS
+                       or int(state.get("upstream_failures", 0)) >= MAX_ATTEMPTS)
         if failure_due and state.get("failure_report_status") == "pending":
             return _send_status_report(
                 state, path, day, local, sender, target_count,
