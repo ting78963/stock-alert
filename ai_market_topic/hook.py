@@ -3,6 +3,7 @@ import json
 import logging
 import threading
 import urllib.request
+import urllib.error
 from .background import ResearchWorker
 
 log=logging.getLogger(__name__)
@@ -18,9 +19,17 @@ def deliver(result):
     messages=[result["flex"]]
     headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
     for endpoint,payload in (("validate/push",{"messages":messages}),("push",{"to":dest,"messages":messages})):
-        req=urllib.request.Request("https://api.line.me/v2/bot/message/"+endpoint,data=json.dumps(payload,ensure_ascii=False).encode(),headers=headers,method="POST")
-        with urllib.request.urlopen(req,timeout=10) as response:
-            if response.status!=200: raise RuntimeError("LINE validation or delivery failed")
+        request_headers=dict(headers)
+        if endpoint=="push" and result.get("retry_key"):
+            request_headers["X-Line-Retry-Key"]=result["retry_key"]
+        req=urllib.request.Request("https://api.line.me/v2/bot/message/"+endpoint,data=json.dumps(payload,ensure_ascii=False).encode(),headers=request_headers,method="POST")
+        try:
+            with urllib.request.urlopen(req,timeout=10) as response:
+                if response.status!=200: raise RuntimeError("LINE validation or delivery failed")
+        except urllib.error.HTTPError as exc:
+            if endpoint=="push" and result.get("retry_key") and exc.code==409 and exc.headers.get("x-line-accepted-request-id"):
+                return
+            raise
 
 def after_signal(event, name):
     global _worker,_day
