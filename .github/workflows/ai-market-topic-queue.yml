@@ -1,0 +1,23 @@
+name: AI market topic queue
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+concurrency:
+  group: ai-market-topic-queue
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m ai_market_topic.github_queue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
