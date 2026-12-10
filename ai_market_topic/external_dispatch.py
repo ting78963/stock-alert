@@ -5,7 +5,7 @@ import urllib.request
 
 def dispatch(event,name):
     if os.getenv("AI_MARKET_TOPIC_ENABLED","0")!="1": return False
-    if event.get("line_sent") is not True or event.get("signal_class") not in ("A","B","C","P1"): return False
+    if event.get("line_sent") is not True or event.get("signal_class") not in ("A","B","C","P1","VCP"): return False
     code=str(event.get("stock_id") or "").strip()
     day=str(event.get("date") or "").strip()
     if not code or not day or not name: return False
