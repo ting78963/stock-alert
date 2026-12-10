@@ -1,4 +1,4 @@
-import os,json,re,urllib.request
+import os,json,re,urllib.request,uuid
 from .service import research_stock
 
 PREFIX="AI_TOPIC_QUEUE "
@@ -40,6 +40,7 @@ def main():
             if not live: seen.add(key)
             if live:
                 from .hook import deliver
+                result['retry_key']=str(uuid.uuid5(uuid.NAMESPACE_URL,'stock-alert/ai-topic/'+key))
                 deliver(result)
                 seen.add(key)
                 close(row,'completed')
