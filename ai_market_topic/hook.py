@@ -14,7 +14,7 @@ _seen=set()
 def deliver(result):
     token=(os.getenv("LINE_CHANNEL_ACCESS_TOKEN") or os.getenv("LINE_TOKEN") or "").strip()
     dest=os.getenv("LINE_TO_ID","").strip()
-    if not token or not dest: return
+    if not token or not dest: raise RuntimeError('LINE credentials unavailable')
     messages=[result["flex"]]
     headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
     for endpoint,payload in (("validate/push",{"messages":messages}),("push",{"to":dest,"messages":messages})):
