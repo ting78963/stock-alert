@@ -173,6 +173,12 @@ def launch_vcp_flex(payload, dry_run=False):
                  "line_success_at_taipei":now_tpe().isoformat(timespec="seconds"),
                  "line_success_time_known":True}
         _atomic_json(path,sent)
+    if os.getenv("AI_MARKET_TOPIC_ENABLED","0")=="1":
+        try:
+            from ai_market_topic.external_dispatch import submit
+            submit(sent[k],event["stock_name"])
+        except Exception as exc:
+            print("[AI TOPIC] isolated VCP handoff failure:",type(exc).__name__,flush=True)
     print(f"[B VCP FLEX SENT] {k}",flush=True)
     return {"ok":True,"key":k,"launched":True,"vcp_flex_sent":True}
 
