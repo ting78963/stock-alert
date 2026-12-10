@@ -21,6 +21,7 @@ jobs:
         run: |
           python -c 'import os; print("\n".join(k+": "+("configured" if os.getenv(k) else "missing") for k in ("TAVILY_API_KEY","GEMINI_API_KEY","LINE_CHANNEL_ACCESS_TOKEN","LINE_TO_ID")))'
       - name: Live research and LINE validation only
+        if: github.event.head_commit.message == 'Capture live research preview for final acceptance'
         env:
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -35,6 +36,8 @@ jobs:
           print("Evidence count:",len(result["items"]))
           if not result["items"] or not any(result["clean"].values()): raise SystemExit("No research evidence")
           print("Research fields:",{k:len(v) for k,v in result["clean"].items()})
+          print("Research preview:",json.dumps(result["clean"],ensure_ascii=False))
+          print("Evidence issues:",json.dumps(result["issues"],ensure_ascii=False))
           req=urllib.request.Request("https://api.line.me/v2/bot/message/validate/push",data=json.dumps({"messages":[result["flex"]]},ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+os.environ["LINE_CHANNEL_ACCESS_TOKEN"],"Content-Type":"application/json"},method="POST")
           try:
               with urllib.request.urlopen(req,timeout=15) as response:
