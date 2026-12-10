@@ -1,0 +1,33 @@
+name: External topic handoff acceptance
+on:
+  push:
+    branches: [integration/external-topic-handoff-v1]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m py_compile production_worker_v2_shared_ws.py ai_market_topic/external_dispatch.py
+          python - <<'PY'
+          import os
+          from unittest.mock import patch, MagicMock
+          from ai_market_topic import external_dispatch as d
+          e=dict(line_sent=True,signal_class="A",stock_id="6166",date="2026-12-10")
+          with patch.dict(os.environ,{"AI_MARKET_TOPIC_ENABLED":"0"}):
+              assert not d.submit(e,"凌華")
+          with patch.dict(os.environ,{"AI_MARKET_TOPIC_ENABLED":"1","AI_MARKET_TOPIC_QUEUE_TOKEN":"test"}):
+              with patch.object(d.urllib.request,"urlopen") as call:
+                  call.return_value.__enter__.return_value.status=201
+                  assert d.dispatch(e,"凌華")
+                  assert "snowyowl-chip-probe-test/issues" in call.call_args.args[0].full_url
+                  assert not d.dispatch(dict(e,line_sent=False),"凌華")
+                  assert not d.dispatch(dict(e,signal_class="VCP"),"凌華")
+                  assert d.submit(e,"凌華")
+                  d._jobs.join()
+                  assert call.call_count==2
+          print("External handoff acceptance PASS")
+          PY

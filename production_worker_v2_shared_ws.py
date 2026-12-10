@@ -199,6 +199,12 @@ def launch_b(payload,dry_run=False):
         r=None
         def on_line_sent(path,label,event):
             f14_mark_done(k);retire_runner(k,r)
+            if LINE_SEND and not dry_run and os.getenv('AI_MARKET_TOPIC_ENABLED','0')=='1':
+                try:
+                    from ai_market_topic.external_dispatch import submit
+                    submit(event,stock_name)
+                except Exception as exc:
+                    print('[AI TOPIC] isolated handoff failure:',type(exc).__name__,flush=True)
         r=R(sid,day,disc,0,line_send=LINE_SEND,stock_name=stock_name,recognition_source=str(payload.get("source") or "").strip(),on_line_sent=on_line_sent)
         r.rest_reconcile("startup")
         if getattr(r,"retired",False):
