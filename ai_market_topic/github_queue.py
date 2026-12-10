@@ -33,14 +33,15 @@ def main():
             if key in seen:
                 if live: close(row,'not_planned')
                 continue
-            seen.add(key)
             result=research_stock(code,name)
             if result.get("error"): print("research failed",key); continue
             if not any(result["clean"].get(k) for k in ("core_topics","recent_catalysts","future_growth","industry_applications")): print("no displayable evidence",key); continue
             print("research completed",key)
+            if not live: seen.add(key)
             if live:
                 from .hook import deliver
                 deliver(result)
+                seen.add(key)
                 close(row,'completed')
         except Exception as exc:
             print("isolated queue failure",row["number"],type(exc).__name__)
