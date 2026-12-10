@@ -4,11 +4,13 @@ import logging
 import queue
 import threading
 from .service import research_stock
+from .memory_guard import has_headroom
 
 log = logging.getLogger(__name__)
 
 class ResearchWorker:
-    def __init__(self, deliver, research=research_stock, capacity=8):
+    def __init__(self, deliver, research=research_stock, capacity=8, memory_check=has_headroom):
+        self.memory_check = memory_check
         self.deliver = deliver
         self.research = research
         self.queue = queue.Queue(maxsize=capacity)
@@ -33,6 +35,9 @@ class ResearchWorker:
         while True:
             args = self.queue.get()
             try:
+                if not self.memory_check():
+                    log.warning("AI research skipped: insufficient memory headroom")
+                    continue
                 result = self.research(*args)
                 if not result.get("error") and result.get("flex") and any(result.get("clean", {}).values()):
                     self.deliver(result)
