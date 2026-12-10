@@ -1,0 +1,14 @@
+name: AI market topic integration
+on:
+  push:
+    branches: [integration/ai-market-topic-v1]
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q ai_market_topic
+      - run: PYTHONPATH=ai_market_topic python -m unittest ai_market_topic.test_generic_topic_flex ai_market_topic.test_background
