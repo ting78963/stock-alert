@@ -12,3 +12,11 @@ jobs:
           python-version: '3.11'
       - run: python -m compileall -q ai_market_topic
       - run: PYTHONPATH=ai_market_topic python -m unittest ai_market_topic.test_generic_topic_flex ai_market_topic.test_background ai_market_topic.test_github_queue
+      - name: Check required secret availability without exposing values
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_TO_ID: ${{ secrets.LINE_TO_ID }}
+        run: |
+          python -c 'import os; print("\n".join(k+": "+("configured" if os.getenv(k) else "missing") for k in ("TAVILY_API_KEY","GEMINI_API_KEY","LINE_CHANNEL_ACCESS_TOKEN","LINE_TO_ID")))'
