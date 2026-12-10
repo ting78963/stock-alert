@@ -7,7 +7,7 @@ on:
     - cron: '*/10 1-6 * * 1-5'
 permissions:
   contents: read
-  issues: read
+  issues: write
 concurrency:
   group: ai-market-topic-queue
   cancel-in-progress: false
@@ -23,6 +23,9 @@ jobs:
           python-version: '3.11'
       - run: python -m ai_market_topic.github_queue
         env:
+          AI_MARKET_TOPIC_SEND_ENABLED: ${{ vars.AI_MARKET_TOPIC_SEND_ENABLED }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_TO_ID: ${{ secrets.LINE_TO_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
