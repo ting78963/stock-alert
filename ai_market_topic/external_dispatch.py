@@ -9,7 +9,7 @@ def dispatch(event,name):
     code=str(event.get("stock_id") or "").strip()
     day=str(event.get("date") or "").strip()
     if not code or not day or not name: return False
-    url="https://api.github.com/repos/ting78963/stock-alert/issues"
+    url="https://api.github.com/repos/ting78963/snowyowl-chip-probe-test/issues"
     token=os.getenv("AI_MARKET_TOPIC_QUEUE_TOKEN","").strip()
     if not token: return False
     payload={"idempotency_key":day+":"+code,"stock_id":code,"stock_name":name,"signal_date":day,"signal_time":str(event.get("recognition_time") or "")}
