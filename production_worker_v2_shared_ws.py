@@ -201,8 +201,10 @@ def launch_b(payload,dry_run=False):
             f14_mark_done(k);retire_runner(k,r)
             if os.getenv("AI_MARKET_TOPIC_ENABLED","0")=="1":
                 try:
-                    from ai_market_topic.hook import after_signal
-                    after_signal(event,stock_name)
+                    from ai_market_topic.memory_guard import has_headroom
+                    if has_headroom():
+                        from ai_market_topic.hook import after_signal
+                        after_signal(event,stock_name)
                 except Exception as exc:
                     print(f"[AI TOPIC] isolated enqueue failure: {type(exc).__name__}",flush=True)
         r=R(sid,day,disc,0,line_send=LINE_SEND,stock_name=stock_name,recognition_source=str(payload.get("source") or "").strip(),on_line_sent=on_line_sent)
