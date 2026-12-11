@@ -13,9 +13,21 @@ def dispatch(event,name):
     token=os.getenv("AI_MARKET_TOPIC_QUEUE_TOKEN","").strip()
     if not token: return False
     payload={"idempotency_key":day+":"+code,"stock_id":code,"stock_name":name,"signal_date":day,"signal_time":str(event.get("recognition_time") or "")}
-    req=urllib.request.Request(url,data=json.dumps({"title":"AI_TOPIC_QUEUE "+day+":"+code,"body":json.dumps(payload,ensure_ascii=False)},ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/vnd.github+json"},method="POST")
+    return _post_issue(day+":"+code,payload)
+
+def _post_issue(key,payload):
+    url="https://api.github.com/repos/ting78963/snowyowl-chip-probe-test/issues"
+    token=os.getenv("AI_MARKET_TOPIC_QUEUE_TOKEN","").strip()
+    if not token: return False
+    req=urllib.request.Request(url,data=json.dumps({"title":"AI_TOPIC_QUEUE "+key,"body":json.dumps(payload,ensure_ascii=False)},ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/vnd.github+json"},method="POST")
     with urllib.request.urlopen(req,timeout=2) as response:
         return 200<=response.status<300
+
+def dispatch_manual(code,name,event_id,day):
+    import hashlib
+    if os.getenv("AI_MANUAL_TOPIC_ENABLED","0")!="1" or not event_id or not code or not name: return False
+    key=hashlib.sha256(event_id.encode()).hexdigest()
+    return _post_issue("manual:"+key,{"request_type":"manual_deep","event_id":key,"stock_id":code,"stock_name":name,"signal_date":day})
 
 # One bounded network worker; no research imports in Render.
 import queue

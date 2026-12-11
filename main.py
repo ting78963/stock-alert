@@ -65,7 +65,13 @@ def webhook():
 
         reply_message = None
         command = None
-        if "指標說明" in incoming:
+        if __import__("re").fullmatch(r"[0-9]{4}",incoming.strip()):
+            if os.getenv("AI_MANUAL_TOPIC_ENABLED","0")!="1":
+                continue
+            from ai_market_topic.manual_webhook import handle
+            reply_message=handle(request.get_data(),request.headers.get("X-Line-Signature",""),event,LINE_TO_ID)
+            command="manual_research"
+        elif "指標說明" in incoming:
             command = "indicator_help"
             reply_message = indicator_help_flex()
         elif "族群" in incoming:

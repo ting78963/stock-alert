@@ -1,0 +1,39 @@
+name: Manual webhook regression
+on:
+  push:
+    branches: [feature/manual-topic-webhook]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m py_compile main.py ai_market_topic/manual_webhook.py ai_market_topic/external_dispatch.py
+          python - <<'PY'
+          import os,sys,types,hmac,hashlib,base64
+          from unittest.mock import Mock,patch
+          from ai_market_topic.manual_webhook import handle
+          from ai_market_topic import external_dispatch as d
+          os.environ["LINE_CHANNEL_SECRET"]="test-secret"
+          os.environ["AI_MANUAL_TOPIC_ENABLED"]="1"
+          raw=b"test"
+          sig=base64.b64encode(hmac.new(b"test-secret",raw,hashlib.sha256).digest()).decode()
+          event={"source":{"type":"group","groupId":"allowed"},"webhookEventId":"event1","message":{"text":"2221"}}
+          proxy=types.ModuleType("fugle_web_proxy")
+          proxy._get=Mock(return_value={"symbol":"2221","name":"大甲"})
+          with patch.dict(sys.modules,{"fugle_web_proxy":proxy}),patch.object(d,"_post_issue",return_value=True) as post:
+              assert handle(raw,"wrong",event,"allowed") is None
+              assert handle(raw,sig,event,"other") is None
+              proxy._get.assert_not_called()
+              assert "已加入" in handle(raw,sig,event,"allowed")["text"]
+              assert post.call_args.args[1]["stock_name"]=="大甲"
+              assert post.call_args.args[0]=="manual:"+hashlib.sha256(b"event1").hexdigest()
+              post.reset_mock()
+              proxy._get.return_value={"symbol":"2330","name":"台積電"}
+              assert "查無" in handle(raw,sig,event,"allowed")["text"]
+              post.assert_not_called()
+          print("WEBHOOK AUTH AND HANDOFF PASS")
+          PY
