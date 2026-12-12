@@ -289,9 +289,18 @@ def sync_revenue_latest(db_path: str | Path, payload: Mapping, expected_date: st
                 raise LatestDataError("refuse_stale_revenue_package")
             ids = [row[0] for row in rows]
             marks = ",".join("?" for _ in ids)
-            previous_periods = dict(conn.execute(
-                f"SELECT stock_id,revenue_period FROM {REVENUE_TABLE} "
-                f"WHERE stock_id IN ({marks})", ids).fetchall())
+            # Only a changed latest business value qualifies; refresh date,
+            # source and day_n (elapsed calendar days) are not new filings.
+            previous = {r[0]: r[1:] for r in conn.execute(
+                f"SELECT stock_id,revenue_period,revenue,yoy_pct,mom_pct,"
+                f"months_high,high_since_2013 FROM {REVENUE_TABLE} "
+                f"WHERE stock_id IN ({marks})", ids)}
+            previous_periods = {stock: values[0] for stock, values in previous.items()}
+            changed_count = sum(
+                1 for row in rows
+                if (old := previous.get(row[0])) != row[1:7]
+                and (row[1] is not None or (old is not None and old[0] is not None))
+            )
             conn.executemany(f"""INSERT INTO {REVENUE_TABLE} VALUES(?,?,?,?,?,?,?,?,?,?,?)
               ON CONFLICT(stock_id) DO UPDATE SET
                 revenue_period=excluded.revenue_period,revenue=excluded.revenue,
@@ -325,6 +334,7 @@ def sync_revenue_latest(db_path: str | Path, payload: Mapping, expected_date: st
                     "target_period": max(periods) if periods else None,
                     "period_counts": dict(sorted(period_counts.items())),
                     "new_period_count": new_period_count,
+                    "changed_count": changed_count,
                     "data_updated_date": incoming, "table": REVENUE_TABLE}
     except LatestDataError:
         raise

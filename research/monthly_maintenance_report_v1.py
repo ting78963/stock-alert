@@ -145,10 +145,12 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     chip_summary = chip_summary or {}
     revenue_summary = revenue_summary or {}
     coverage = chip_summary.get("f10_coverage") or {}
-    chip_total = int(coverage.get("symbols") or target_count or 0)
+    closed = chip_status == "休市・無須更新"
+    chip_unknown = closed and (not coverage or not chip_summary.get("trade_date"))
+    chip_total = 0 if chip_unknown else int(coverage.get("symbols") or target_count or 0)
     chip_complete = int(coverage.get("complete") or 0)
     chip_missing = max(chip_total - chip_complete, 0)
-    chip_trade_date = chip_summary.get("trade_date") or "—"
+    chip_trade_date = chip_summary.get("trade_date") or ("未能確認" if chip_unknown else "—")
 
     revenue_total = int(revenue_summary.get("symbols") or target_count or 0)
     revenue_valid = int(revenue_summary.get("updated") or 0)
@@ -163,7 +165,10 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     else:
         chip_display, chip_color = "! " + chip_status, "#C48230"
     if revenue_status in {"已更新", "已更新・部分缺值"}:
-        revenue_display, revenue_color = "✓ 已更新", "#16804A"
+        if revenue_summary.get("changed_count") == 0:
+            revenue_display, revenue_color = "已核對・無變動", "#737F8D"
+        else:
+            revenue_display, revenue_color = "✓ 已更新", "#16804A"
     else:
         revenue_display, revenue_color = "! " + revenue_status, "#C48230"
 
@@ -217,6 +222,9 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
             continue
         body.append(pair_row(f"{month}月營收", f"{int(count):,} 檔"))
     body.append(pair_row("今日新增月份", f"{new_periods:,} 檔", "#B4232C"))
+    changed_count = revenue_summary.get("changed_count")
+    if type(changed_count) is int and changed_count > 0:
+        body.append(pair_row("新增或修正", f"{changed_count:,} 檔"))
 
     failure_rows = []
     for label, status, error, last_date, retained in (
@@ -547,7 +555,7 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
 def daily_tick(now: datetime, *, state_path, is_trading_day,
                chip_update, revenue_update, sender, clock=time.time,
                last_valid_reader=None, target_count: int = 0,
-               upstream_gate=None, current_data_reader=None) -> str:
+               upstream_gate=None, current_data_reader=None, prior_chip_reader=None) -> str:
     """One maintenance step. Failures are isolated; caller's scanner is untouched."""
     if now.tzinfo is None:
         return "timezone_unknown"
@@ -586,7 +594,16 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
         if trading:
             state["modules"]["chip"].pop("last_error", None)
         if not trading:
-            state["modules"]["chip"].update(status="closed", summary=None)
+            chip = state["modules"]["chip"]
+            if chip.get("status") != "closed":
+                chip.update(status="closed", summary=None)
+            chip.pop("last_error", None)
+            if (chip.get("summary") is None and prior_chip_reader is not None
+                    and state.get("completion_report_status") == "pending"):
+                try:
+                    chip["summary"] = prior_chip_reader(day)
+                except Exception:
+                    pass  # Unknown coverage must not turn into a fake 0%.
 
     # Reconcile persisted state against the actual latest-only SQLite tables.
     # This closes the restart/state-loss gap: a complete, current F10 snapshot
@@ -602,6 +619,12 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
             except Exception:
                 summary = None
             if isinstance(summary, dict):
+                old_summary = module.get("summary") or {}
+                if name == "revenue" and old_summary.get("data_updated_date") == day:
+                    count = old_summary.get("changed_count")
+                    if type(count) is int and count >= 0:
+                        summary = {**summary, "changed_count": count,
+                                   "new_period_count": old_summary.get("new_period_count", 0)}
                 module.update(status="done", summary=summary, old_data_retained=False)
                 module.pop("last_error", None)
             elif module["status"] == "done":
@@ -742,6 +765,15 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
     state["upstream_failures"] = 0
     state.pop("upstream_last_error", None)
     state["next_attempt_at"] = 0
+    revenue = state["modules"]["revenue"].get("summary") or {}
+    change_count = revenue.get("changed_count")
+    if (trading is False and state.get("completion_report_status") == "pending"
+            and revenue.get("data_updated_date") == day
+            and type(change_count) is int and change_count == 0):
+        state["completion_report_status"] = "skipped"
+        state["report_status"] = "skipped"
+        _save_atomic(path, state)
+        return "closed_no_change"
     _save_atomic(path, state)
     return _send_status_report(
         state, path, day, local, sender, target_count,
@@ -819,6 +851,36 @@ def _last_valid_date(db_path: str, module: str) -> str | None:
             ).fetchone()[0]
     except sqlite3.Error:
         return None
+
+
+def _prior_chip_summary(db_path: str, f10_db_path: str, day: str) -> dict | None:
+    """A closed day only displays the latest stored trading snapshot before it."""
+    import math
+    import sqlite3
+    from contextlib import closing
+    from research.snowyowl_chip_sync_v1 import load_f10_symbols
+
+    symbols = set(load_f10_symbols(f10_db_path))
+    if not symbols:
+        return None
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.35)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        rows = conn.execute(
+            "SELECT stock_id,trade_date,concentration_1d,concentration_3d,concentration_5d "
+            "FROM chip_concentration_latest WHERE trade_date=("
+            "SELECT MAX(trade_date) FROM chip_concentration_latest WHERE trade_date < ?)",
+            (day,)).fetchall()
+    relevant = [r for r in rows if str(r[0]) in symbols]
+    if not relevant:
+        return None
+    date = relevant[0][1]
+    if datetime.fromisoformat(date).date().isoformat() != date:
+        return None
+    complete = sum(all(v is not None and math.isfinite(float(v)) for v in r[2:5])
+                   for r in relevant)
+    return {"trade_date": date,
+            "f10_coverage": {"symbols": len(symbols), "complete": complete}}
 
 
 def _current_sync_summary(db_path: str, f10_db_path: str, module: str,
@@ -967,6 +1029,7 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             upstream_gate=upstream_gate,
             current_data_reader=lambda module, expected: _current_sync_summary(
                 db_path, f10_path, module, expected),
+            prior_chip_reader=lambda day: _prior_chip_summary(db_path, f10_path, day),
         )
     except BaseException as exc:
         print(f"[MARKET DATA MAINT] isolated failure type={type(exc).__name__}", flush=True)
