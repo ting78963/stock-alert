@@ -103,7 +103,7 @@ class QualityFlexStyleTests(unittest.TestCase):
         expected = main_reference(base, indicators)
         self.assertEqual(styled, expected)
         self.assertNotEqual(styled["contents"]["body"].get("backgroundColor"), "#801B2B")
-        self.assertIn("🔥 強勢買進訊號 🔥", texts(styled))
+        self.assertIn("🔥 強勢辨識訊號 🔥", texts(styled))
 
     def test_four_core_split_moves_history_heading_and_stats_into_white_section(self):
         base = build_flex(event())
@@ -130,7 +130,7 @@ class QualityFlexStyleTests(unittest.TestCase):
 
         expected_texts = (
             "OSC +0.08 ▲（盤中估算）", "週KD✦ 黃金交叉",
-            "5、20MA✦ 黃金交叉 Day1", "🔥 強勢買進訊號 🔥",
+            "5、20MA✦ 黃金交叉 Day1", "🔥 強勢辨識訊號 🔥",
             "💎 四項優勢", "站上20MA・OSC正值上揚", "週KD多頭上揚・無均線壓力",
         )
         rendered = texts(styled)
@@ -153,7 +153,7 @@ class QualityFlexStyleTests(unittest.TestCase):
         self.assertIn("OSC +0.08 ▲（盤中估算）", texts(styled))
         self.assertIn("週KD✦ 黃金交叉", texts(styled))
         self.assertIn("5、20MA✦ 黃金交叉 Day1", texts(styled))
-        self.assertIn("🔥 強勢買進訊號 🔥", texts(styled))
+        self.assertIn("🔥 強勢辨識訊號 🔥", texts(styled))
 
     def test_history_backtest_heading_and_four_columns(self):
         card = build_flex(event())

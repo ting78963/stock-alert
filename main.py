@@ -328,19 +328,19 @@ def audit_vcp_flex_test():
         return jsonify(ok=False, error="unauthorized"), 403
     with _vcp_web_test_lock:
         if _vcp_web_test_sent:
-            return jsonify(ok=True, already_sent=True, message="VCP test already sent"), 200
+            return jsonify(ok=True, already_sent=True, message="V 測試已發送"), 200
         to = os.environ.get("LINE_TO_ID", "").strip()
         token = os.environ.get("LINE_CHANNEL_ACCESS_TOKEN", "").strip() or os.environ.get("LINE_TOKEN", "").strip()
         if not token or not to:
             return jsonify(ok=False, error="LINE configuration missing"), 503
         from a_vcp_flex_v1 import build_vcp_flex
         card = build_vcp_flex({
-            "stock_id": "6150", "name": "VCP測試標的",
+            "stock_id": "6150", "name": "V 測試標的",
             "date": "2026-11-13", "recognition_time": "09:26:00",
             "pivot": 77.5, "price": 78.4,
             "change_pct": 1.82, "vol_ratio": 2.66, "volume_zhang": 8824,
         })
-        card["altText"] = "【測試】VCP LINE FLEX 發送驗證"
+        card["altText"] = "【測試】V LINE FLEX 發送驗證"
         card["contents"]["body"]["contents"].insert(0, {
             "type": "text", "text": "【測試訊息】非真實股票訊號",
             "size": "sm", "weight": "bold", "color": "#B4232C", "wrap": True

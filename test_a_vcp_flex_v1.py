@@ -25,7 +25,10 @@ class VcpFlexTests(unittest.TestCase):
         self.assertIn("+1.16%", data)
         self.assertIn("#E87900", data)
         self.assertIn("週KD✦ 黃金交叉", data)
-        self.assertNotIn("立即買進", data)
+        self.assertNotIn("買進", data)
+        self.assertNotIn("VCP", data)
+        self.assertIn("V 突破確認", data)
+        self.assertIn("辨識來源：V", data)
 
     def test_approved_color_contrast(self):
         card = build_vcp_flex(self.e)
@@ -56,7 +59,7 @@ class VcpFlexTests(unittest.TestCase):
         for expected in ("當前分時成交量門檻：249 張", "累積成交量：468 張",
                          "前5日均量1.4倍參考：1,574.9 張", "目前量能倍率：0.42 倍",
                          "距原1.4倍參考量尚差：1,106.9 張（非觸發條件）",
-                         "原始1.4倍VCP確認：否"):
+                         "原始1.4 倍 V 確認：否"):
             self.assertIn(expected, text)
 
     def test_b_original_is_unchanged(self):
@@ -66,6 +69,8 @@ class VcpFlexTests(unittest.TestCase):
         build_vcp_flex(self.e)
         self.assertEqual(before, build_flex(e))
         self.assertIn("量化趨勢辨識", str(before))
+        self.assertIn("辨識來源：V", str(before))
+        self.assertEqual(e["recognition_source"], "VCP")
 
     def test_below_pivot_not_called_breakout(self):
         self.e["price"] = 76.5

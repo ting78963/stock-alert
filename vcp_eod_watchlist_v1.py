@@ -136,7 +136,7 @@ def build_flex(result):
     # Each page is an independent LINE bubble.
     def bubble(page, index, total, omitted=0):
         body=[pair(t("↗ EVENING BRIEF","#A51C35"),t(f"{index:02d} / {total:02d}","#60646C","xs","end")),
-              t("VCP 盤後簡報",size="xl"),t(result["day"]+"｜辨識完成","#60646C","xs")]
+              t("V 盤後簡報",size="xl"),t(result["day"]+"｜辨識完成","#60646C","xs")]
         last=None
         for key,title,color,row in page:
             if key!=last:
@@ -163,7 +163,7 @@ def build_flex(result):
             body.append(box(items,backgroundColor="#F3F4F6",cornerRadius="md",paddingAll="8px",spacing="xs"))
         if omitted:
             body.append(t(f"另有 {omitted} 檔未列出（LINE 容量限制）","#A51C35","xs"))
-        body.extend([t("量能單位：張｜12:00 後謹慎觀察","#60646C","xs"),
+        body.extend([t("量能單位：張｜分時門檻供型態觀察","#60646C","xs"),
                      t(f"有效辨識 {result['evaluated']}｜缺資料 {result['missing_metadata']+result['missing_history']}","#60646C","xs"),
                      t("Trade Smart | Your Edge","#60646C","xs","end")])
         return {"type":"bubble","size":"mega","body":box(body,backgroundColor="#FFFFFF",spacing="sm",paddingAll="12px")}
@@ -172,7 +172,7 @@ def build_flex(result):
         contents=bubble(page,i+1,len(pages))
         if len(json.dumps(contents,ensure_ascii=False,separators=(",",":")).encode())>29000:
             raise ValueError("LINE bubble exceeds safe size")
-        messages.append({"type":"flex","altText":f"{result['day']} VCP 盤後簡報 {i+1}/{len(pages)}","contents":contents})
+        messages.append({"type":"flex","altText":f"{result['day']} V 盤後簡報 {i+1}/{len(pages)}","contents":contents})
     return messages
 
 
