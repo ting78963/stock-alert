@@ -101,11 +101,25 @@ def build_report(day):
   elif str(e.get("signal_class","")).upper() in ("A","B","C") and e.get("frozen_early_price") is not None:rp=float(e["frozen_early_price"]);src="event:frozen_early_price"
   else:raise RuntimeError(f"F15 missing recognition price {day} {sid} {rec}")
   _,prev,_=M["fetch_prev"](key,sid,day);close=float(bars[-1]["close"]);delay=max(0,secs(e["discovered_at"])-secs(rec)) if e.get("late_discovery") is True else 0
-  rows.append({"date":day,"stock_id":sid,"stock_name":str(e.get("stock_name") or sid),"signal_class":str(e["signal_class"]).upper(),"recognition_time":rec,"recognition_price":rp,"recognition_price_source":src,"prior_close":prev,"recognition_gain_pct":(rp/prev-1)*100,"discovered_at":e.get("discovered_at") or rec,"delay_seconds":delay,"close_price":close,"close_gain_pct":(close/prev-1)*100,"source":"VCP Worker success receipt" if str(e.get("signal_class")).upper()=="VCP" else "Fugle historical 1m + production event"})
+  rows.append({"date":day,"stock_id":sid,"stock_name":str(e.get("stock_name") or sid),"signal_class":str(e["signal_class"]).upper(),"recognition_time":rec,"recognition_price":rp,"recognition_price_source":src,"prior_close":prev,"recognition_gain_pct":(rp/prev-1)*100,"discovered_at":e.get("discovered_at") or rec,"live_known_time":e.get("live_known_time"),"recognition_source":"VCP" if e["signal_class"]=="VCP" else e.get("recognition_source"),"delay_seconds":delay,"close_price":close,"close_gain_pct":(close/prev-1)*100,"source":"VCP Worker success receipt" if str(e.get("signal_class")).upper()=="VCP" else "Fugle historical 1m + production event"})
  rows.sort(key=lambda r:(ORDER.index(r["signal_class"]),r["recognition_time"],r["stock_id"]));counts={c:sum(r["signal_class"]==c for r in rows) for c in ORDER};unique={c:len({r["stock_id"] for r in rows if r["signal_class"]==c}) for c in ORDER};x={"schema":"f15_eod_v1","date":day,"generated_at_taipei":datetime.now(TPE).isoformat(timespec="seconds"),"counts":counts,"unique_stocks_by_class":unique,"total":len(rows),"unique_stock_count":len({r["stock_id"] for r in rows}),"trajectory_total":len(regular),"delayed":sum(r["delay_seconds"]>0 for r in rows),"limit_up_like":sum(r["close_gain_pct"]>=9.5 for r in rows),"rows":rows};atomic(OUT/f"{day}.json",x);return x
 def row(r):
  left={"type":"box","layout":"vertical","flex":12,"contents":[tx(r["stock_name"],"sm",TEXT,"bold"),tx(r["stock_id"],"xxs",MUTED)]}
  midc=[tx(r["recognition_time"],"sm",TEXT)]
+ if r["delay_seconds"]>0:
+  # New archives retain the original live-known timestamp; older archives retain
+  # discovery time, which is the live-known time for the existing late-discovery branch.
+  actual=normt(r.get("live_known_time") or r.get("discovered_at"))
+  replay=normt(r.get("recognition_time"))
+  def valid_hhmm(value):
+   return (len(value)==5 and value[2]==":" and value[:2].isascii() and value[:2].isdigit()
+           and value[3:].isascii() and value[3:].isdigit()
+           and int(value[:2])<24 and int(value[3:])<60)
+  if valid_hhmm(actual) and valid_hhmm(replay) and actual>replay:
+   midc=[{"type":"text","size":"sm","color":TEXT,"wrap":False,"contents":[
+       {"type":"span","text":actual,"size":"13px","color":TEXT},
+       {"type":"span","text":"/","size":"13px","color":TEXT},
+       {"type":"span","text":replay,"size":"13px","color":MUTED}]}]
  if r["delay_seconds"]>0:midc.append({"type":"box","layout":"vertical","backgroundColor":DELAY,"cornerRadius":"sm","paddingAll":"xs","margin":"xs","contents":[tx(dtxt(r["delay_seconds"]),"xxs",RED,"bold","center")]})
  else:midc.append(tx("—","xxs",MUTED))
  mid={"type":"box","layout":"vertical","flex":9,"contents":midc};right={"type":"box","layout":"vertical","flex":11,"alignItems":"flex-end","contents":[tx(pc(r["recognition_gain_pct"]),"sm",RED),tx(pc(r["close_gain_pct"]),"sm",RED,"bold")]}
@@ -126,12 +140,14 @@ def _bubble(report,groups,part=1,parts=1):
   if rr:head.append(section(c,rr))
  if part==parts:head.extend(_summary(report))
  return {"type":"bubble","size":"mega","body":{"type":"box","layout":"vertical","paddingAll":"xl","contents":head}}
-def flex_messages(report):
+def flex_messages(report, *, include_rows=False):
  # Keep approved screenshot renderer. If one bubble exceeds LINE's 30KB bubble limit,
  # split only at class/row boundaries; visual grammar remains identical.
  groups=[(c,[r for r in report["rows"] if r["signal_class"]==c]) for c in ORDER];groups=[g for g in groups if g[1]]
  one=_bubble(report,groups)
- if len(json.dumps(one,ensure_ascii=False,separators=(",",":")).encode())<29500:return [{"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜共 {report['total']} 檔","contents":one}]
+ if len(json.dumps(one,ensure_ascii=False,separators=(",",":")).encode())<29500:
+  card={"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜共 {report['total']} 檔","contents":one}
+  return [(card,[r for _,rr in groups for r in rr])] if include_rows else [card]
  # Greedy row chunks, preserving class order. Conservative cap leaves room for footer.
  chunks=[];cur=[]
  for c,rr in groups:
@@ -150,7 +166,8 @@ def flex_messages(report):
  for i,g in enumerate(chunks,1):
   b=_bubble(report,g,i,n)
   if len(json.dumps(b,ensure_ascii=False,separators=(",",":")).encode())>=30000:raise RuntimeError(f"F15 renderer bubble >=30KB {report['date']} part={i}")
-  out.append({"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜{i}/{n}","contents":b})
+  card={"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜{i}/{n}","contents":b}
+  out.append((card,[r for _,rr in g for r in rr]) if include_rows else card)
  return out
 def flex(report):return flex_messages(report)[0]
 def creds():

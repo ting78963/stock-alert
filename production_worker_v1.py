@@ -95,6 +95,18 @@ from f15_research_reexport_v2 import loop_once as f15_research_reexport_v2
 from a_queue_archive_maintenance_v1 import loop as queue_archive_loop
 
 if __name__=="__main__":
+    if os.getenv("GMAIL_NOTIFICATIONS_ENABLED") == "1":
+        # Nothing in recognition/LINE waits for Gmail, including Gmail import/config.
+        def gmail_background():
+            try:
+                from research.gmail_notifications.worker import run
+                run()
+            except Exception as exc:
+                print(f"[GMAIL] isolated startup failure ({type(exc).__name__})",flush=True)
+        try:
+            threading.Thread(target=gmail_background,name="gmail-notifications",daemon=True).start()
+        except Exception:
+            print("[GMAIL] could not start background thread; LINE unchanged",flush=True)
     if os.getenv("PREMARKET_SOX_0855_ENABLED","0")=="1":
         threading.Thread(target=premarket_sox_loop,name="premarket-sox-0855",daemon=True).start()
     threading.Thread(target=queue_archive_loop,name="queue-archive-maintenance",daemon=True).start()
