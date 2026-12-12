@@ -5,6 +5,7 @@ import argparse,json,os,queue,runpy,sys,threading,time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
+from weakref import ref
 from zoneinfo import ZoneInfo
 from twse_session_gate_v1 import is_scheduled_open
 from group_limit_up import monitor_loop as group_limit_up_monitor_loop
@@ -204,9 +205,11 @@ def launch_b(payload,dry_run=False):
     if dry_run:return {"ok":True,"duplicate":False,"launched":False,"dry_run":True,"key":k}
     try:
         M=runner_module(); R=M["Runner"]
-        r=None
+        runner_ref=None
         def on_line_sent(path,label,event):
-            f14_mark_done(k);retire_runner(k,r)
+            owner=runner_ref() if runner_ref is not None else None
+            if owner is None:return
+            f14_mark_done(k);retire_runner(k,owner)
             if LINE_SEND and not dry_run and os.getenv('AI_MARKET_TOPIC_ENABLED','0')=='1':
                 try:
                     from ai_market_topic.external_dispatch import submit
@@ -214,6 +217,7 @@ def launch_b(payload,dry_run=False):
                 except Exception as exc:
                     print('[AI TOPIC] isolated handoff failure:',type(exc).__name__,flush=True)
         r=R(sid,day,disc,0,line_send=LINE_SEND,stock_name=stock_name,recognition_source=str(payload.get("source") or "").strip(),on_line_sent=on_line_sent)
+        runner_ref=ref(r)
         r.rest_reconcile("startup")
         if getattr(r,"retired",False):
             with _lock:_launching.discard(k)
