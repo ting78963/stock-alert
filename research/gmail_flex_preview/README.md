@@ -16,3 +16,10 @@ python -m research.gmail_flex_preview.preview ./gmail-local-preview
 5. Gmail 會忽略部分 CSS，因此 HTML 用表格欄位與內嵌樣式，不依賴 JavaScript、圖片或遠端字型。字型、換行、圓角、深色模式及 Gmail 內實際顯示仍要實機確認；不能承諾像素完全一致。
 
 官方參考：[HTML 郵件 CSS](https://developers.google.com/workspace/gmail/design/css?hl=zh-tw)、[送信 MIME/API](https://developers.google.com/workspace/gmail/api/guides/sending)、[Gmail 用量限制](https://support.google.com/mail/answer/22839)、[OAuth token 到期](https://developers.google.com/identity/protocols/oauth2)。
+
+## 盤後辨識統計
+```sh
+python -m unittest -v research.gmail_flex_preview.test_eod_preview
+python -m research.gmail_flex_preview.eod_preview ./gmail-eod-preview
+```
+直接使用現行 F15 的 `flex_messages`，不重建資料或重算統計。既有 LINE 若分頁，Email 預覽沿用同一順序，一頁一封，且只在原本的最後一頁顯示總計。無訊號日不產生郵件，與原 LINE 一致。此分支尚未讀取正式狀態、接排程或寄信。
