@@ -1,0 +1,79 @@
+name: F10 synthetic hard-cap
+on:
+  push:
+    branches: [research/f10-hardcap-synthetic]
+permissions:
+  contents: read
+jobs:
+  docker-gate:
+    if: github.repository == 'ting78963/stock-alert' && github.ref == 'refs/heads/research/f10-hardcap-synthetic'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      BASE_SHA: 05ac5149cc8ddb6f3f2fc2c58b089c9c4f61e6d7
+      CANDIDATE_SHA: b6b996df51f76dc330a8003e7b23cb236a1d9c44
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Stage reviewed synthetic fixture
+        run: |
+          set -euo pipefail
+          test "$(docker info --format '{{.CgroupVersion}}')" = 2
+          git fetch --no-tags --depth=1 origin "$BASE_SHA" "$CANDIDATE_SHA"
+          root="$RUNNER_TEMP/f10-synthetic"
+          mkdir -p "$root"/{input/base,input/candidate,work}
+          git archive "$BASE_SHA" | tar -x -C "$root/input/base"
+          git archive "$CANDIDATE_SHA" | tar -x -C "$root/input/candidate"
+          cat >"$root/input/gate.py" <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+          root = Path('/sys/fs/cgroup')
+          def rd(name):
+              return (root/name).read_text().strip()
+          def counts(name):
+              return {a:int(b) for a,b in (s.split() for s in rd(name).splitlines())}
+          quota,period = map(int,rd('cpu.max').split())
+          assert rd('memory.max') == '536870912' and rd('memory.swap.max') == '0'
+          assert quota > 0 and 2*quota == period
+          initial = counts('memory.events')
+          arm = sys.argv[1]
+          out = Path('/tmp')/'f10_result.json'
+          with out.open('w') as stream:
+              child = subprocess.run([sys.executable,'-B','/fixture/candidate/research/offline_f10_exact_storage_benchmark_v1.py',
+                  '/fixture/'+arm,arm],stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.DEVNULL)
+          peak = int(rd('memory.peak'))
+          swapped = int(rd('memory.swap.current'))
+          events = {k:v-initial.get(k,0) for k,v in counts('memory.events').items()}
+          evidence = dict(workload='actual-A-F10-generated-SQLite-only', variant=arm,
+              ram_limit=int(rd('memory.max')), swap_limit=int(rd('memory.swap.max')), quota=quota, period=period,
+              peak_bytes=peak, swap_current=swapped, events_delta=events, exit=child.returncode, cpu=counts('cpu.stat'))
+          fixture_valid = False
+          if child.returncode == 0:
+              x=json.loads(out.read_text())
+              evidence['output_digest']=x['digest']
+              fixture_valid = x['count']==1447 and x['errors']==0 and x['points']==270 and x['digest']=='391d3325af9339daafd2fc6a0754d24f53de0d0f3cf3c09844b68fc97212def0'
+          ok = fixture_valid and 0 < peak <= 432013312 and not swapped and not any(events.get(k,0) for k in ('oom','oom_kill','oom_group_kill'))
+          evidence['passed'] = ok
+          print(json.dumps(evidence,sort_keys=True),flush=True)
+          sys.exit(0 if ok else 42)
+          PY
+          docker pull python:3.12-slim
+      - name: Run both variants without network or secrets
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/f10-synthetic"
+          result=0
+          for arm in base candidate; do
+            name="f10-hardcap-$arm"
+            mkdir -p "$root/work/$arm"
+            docker create --name "$name" --network=none --read-only --cap-drop=ALL               --security-opt=no-new-privileges --memory=512m --memory-swap=512m --cpus=0.5               --env PYTHONDONTWRITEBYTECODE=1               --mount "type=bind,source=$root/input,target=/fixture,readonly"               --mount "type=bind,source=$root/work/$arm,target=/tmp"               python:3.12-slim python -B /fixture/gate.py "$arm" >/dev/null
+            docker start "$name" >/dev/null
+            exitcode="$(docker wait "$name")"
+            docker logs "$name"
+            oom="$(docker inspect --format '{{.State.OOMKilled}}' "$name")"
+            printf 'variant=%s exit=%s OOMKilled=%s\n' "$arm" "$exitcode" "$oom"
+            docker rm "$name" >/dev/null
+            if [ "$arm" = candidate ] && { [ "$exitcode" != 0 ] || [ "$oom" != false ]; }; then result=1; fi
+          done
+          exit "$result"
