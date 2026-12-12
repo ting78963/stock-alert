@@ -102,7 +102,7 @@ class QualityHintTests(unittest.TestCase):
                 body=card["contents"]["body"]
                 texts=[y["text"] for x in body["contents"] for y in x.get("contents",[])
                        if y.get("type")=="text"]
-                self.assertLess(texts.index("🔥 強勢買進訊號 🔥"),
+                self.assertLess(texts.index("🔥 強勢辨識訊號 🔥"),
                                 next(i for i,t in enumerate(texts) if t.startswith("OSC +")))
                 self.assertEqual("💎 四項優勢" in texts,hint=="core")
                 self.assertEqual("六項優勢" in texts,hint=="six_advantage")

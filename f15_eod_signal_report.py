@@ -112,16 +112,16 @@ def row(r):
  return {"type":"box","layout":"horizontal","alignItems":"center","paddingTop":"sm","paddingBottom":"sm","contents":[left,mid,right]}
 def section(c,rr):
  count_text=(f"訊號 {len(rr)} 筆｜{len({r['stock_id'] for r in rr})} 檔" if c=="VCP" else f"共 {len(rr)} 檔")
- z=[{"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[tx(c,"xl",RED,"bold",flex=0),{"type":"separator","margin":"md","color":RED},{"type":"text","text":count_text,"size":"sm","weight":"bold","color":RED,"margin":"md","flex":0}]},{"type":"box","layout":"horizontal","backgroundColor":SOFT,"paddingAll":"sm","contents":[tx("股票 / 代號","xxs",MUTED,flex=12),tx("辨識 / 延遲","xxs",MUTED,flex=9),tx("漲幅 / 收盤","xxs",MUTED,align="end",flex=11)]}]
+ z=[{"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[tx("V" if c=="VCP" else c,"xl",RED,"bold",flex=0),{"type":"separator","margin":"md","color":RED},{"type":"text","text":count_text,"size":"sm","weight":"bold","color":RED,"margin":"md","flex":0}]},{"type":"box","layout":"horizontal","backgroundColor":SOFT,"paddingAll":"sm","contents":[tx("股票 / 代號","xxs",MUTED,flex=12),tx("辨識 / 延遲","xxs",MUTED,flex=9),tx("漲幅 / 收盤","xxs",MUTED,align="end",flex=11)]}]
  for i,r in enumerate(rr):
   z.append(row(r))
   if i<len(rr)-1:z.append({"type":"separator","color":BORDER})
  return {"type":"box","layout":"vertical","contents":z}
 def _summary(report):
  c=report["counts"]
- return [{"type":"separator","color":BORDER,"margin":"xl"},{"type":"box","layout":"horizontal","margin":"md","contents":[tx(f"P1 {c['P1']}｜A {c['A']}｜B {c['B']}｜C {c['C']}｜VCP {c['VCP']}","xs",RED,"bold",flex=1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"訊號 {report['total']} 筆｜不重複 {report['unique_stock_count']} 檔","xs",TEXT,"bold",flex=1),tx(f"VCP 不重複 {report['unique_stocks_by_class']['VCP']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"◷ A延遲 {report['delayed']} 檔","xs",MUTED,flex=1),tx(f"★ 漲停 {report['limit_up_like']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"vertical","backgroundColor":DARK,"cornerRadius":"lg","paddingAll":"md","margin":"lg","contents":[tx("▲   盤後訊號統計","md",WHITE,"bold","center")]},tx("VCP 為獨立訊號；不納入 P1/A/B/C 歷史績效","xxs",MUTED,"regular","center"),tx("歷史統計・僅供參考     Trade Smart | Your Edge","xxs",MUTED,"regular","center")]
+ return [{"type":"separator","color":BORDER,"margin":"xl"},{"type":"box","layout":"horizontal","margin":"md","contents":[tx(f"P1 {c['P1']}｜A {c['A']}｜B {c['B']}｜C {c['C']}｜V {c['VCP']}","xs",RED,"bold",flex=1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"訊號 {report['total']} 筆｜不重複 {report['unique_stock_count']} 檔","xs",TEXT,"bold",flex=1),tx(f"V 不重複 {report['unique_stocks_by_class']['VCP']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"horizontal","margin":"sm","contents":[tx(f"◷ A延遲 {report['delayed']} 檔","xs",MUTED,flex=1),tx(f"★ 漲停 {report['limit_up_like']} 檔","xs",RED,"bold","end",1)]},{"type":"box","layout":"vertical","backgroundColor":DARK,"cornerRadius":"lg","paddingAll":"md","margin":"lg","contents":[tx("▲   盤後辨識統計","md",WHITE,"bold","center")]},tx("V 為獨立辨識訊號；不納入 P1/A/B/C 歷史績效","xxs",MUTED,"regular","center"),tx("歷史統計・非交易建議","xxs",MUTED,"regular","center")]
 def _bubble(report,groups,part=1,parts=1):
- head=[{"type":"box","layout":"horizontal","alignItems":"center","contents":[tx("↗ BUY SIGNAL","sm",RED,"bold",flex=1),tx("盤後訊號統計"+(f" {part}/{parts}" if parts>1 else ""),"xs",MUTED,"regular","end",1)]},tx(report["date"].replace("-"," / "),"xxl",TEXT,"bold"),{"type":"separator","color":BORDER,"margin":"lg"}]
+ head=[{"type":"box","layout":"horizontal","alignItems":"center","contents":[tx("↗ 趨勢辨識","sm",RED,"bold",flex=1),tx("盤後辨識統計"+(f" {part}/{parts}" if parts>1 else ""),"xs",MUTED,"regular","end",1)]},tx(report["date"].replace("-"," / "),"xxl",TEXT,"bold"),{"type":"separator","color":BORDER,"margin":"lg"}]
  for c,rr in groups:
   if rr:head.append(section(c,rr))
  if part==parts:head.extend(_summary(report))
@@ -131,7 +131,7 @@ def flex_messages(report):
  # split only at class/row boundaries; visual grammar remains identical.
  groups=[(c,[r for r in report["rows"] if r["signal_class"]==c]) for c in ORDER];groups=[g for g in groups if g[1]]
  one=_bubble(report,groups)
- if len(json.dumps(one,ensure_ascii=False,separators=(",",":")).encode())<29500:return [{"type":"flex","altText":f"盤後訊號統計｜{report['date']}｜共 {report['total']} 檔","contents":one}]
+ if len(json.dumps(one,ensure_ascii=False,separators=(",",":")).encode())<29500:return [{"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜共 {report['total']} 檔","contents":one}]
  # Greedy row chunks, preserving class order. Conservative cap leaves room for footer.
  chunks=[];cur=[]
  for c,rr in groups:
@@ -150,7 +150,7 @@ def flex_messages(report):
  for i,g in enumerate(chunks,1):
   b=_bubble(report,g,i,n)
   if len(json.dumps(b,ensure_ascii=False,separators=(",",":")).encode())>=30000:raise RuntimeError(f"F15 renderer bubble >=30KB {report['date']} part={i}")
-  out.append({"type":"flex","altText":f"盤後訊號統計｜{report['date']}｜{i}/{n}","contents":b})
+  out.append({"type":"flex","altText":f"盤後辨識統計｜{report['date']}｜{i}/{n}","contents":b})
  return out
 def flex(report):return flex_messages(report)[0]
 def creds():

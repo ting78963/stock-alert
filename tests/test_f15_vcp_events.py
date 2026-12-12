@@ -53,7 +53,10 @@ class F15VcpEventTests(unittest.TestCase):
             self.assertEqual(report["counts"]["VCP"], 1)
             self.assertEqual([r["signal_class"] for r in report["rows"]], ["P1", "VCP"])
             encoded = json.dumps(msg, ensure_ascii=False)
-            self.assertIn("VCP", encoded)
+            self.assertIn("V 不重複", encoded)
+            self.assertIn("盤後辨識統計", encoded)
+            for old_copy in ("VCP", "BUY SIGNAL", "買進"):
+                self.assertNotIn(old_copy, encoded)
             self.assertIn("訊號 2 筆", encoded)
             self.assertIn("不重複 1 檔", encoded)
 

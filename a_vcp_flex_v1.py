@@ -44,10 +44,10 @@ def build_vcp_flex(event):
     contents = result["contents"]["body"]["contents"]
     contents[0]["contents"][0]["text"] = "◆"
     contents[0]["contents"][0]["color"] = ORANGE
-    contents[0]["contents"][1]["text"] = "VCP SIGNAL"
+    contents[0]["contents"][1]["text"] = "V SIGNAL"
     contents[0]["contents"][1]["color"] = ORANGE
     contents[0]["contents"][3]["text"] = "突破確認"
-    contents[3]["contents"][0]["text"] = "VCP"
+    contents[3]["contents"][0]["text"] = "V"
     contents[3]["contents"][0]["size"] = "lg"
     contents[3]["contents"][0]["color"] = ORANGE
     contents[3]["contents"][1]["color"] = ORANGE
@@ -56,7 +56,7 @@ def build_vcp_flex(event):
     # Replace B-only historical return statistics with actual A snapshot values.
     del contents[5:]
     contents.extend([
-        _text("股價觸及 VCP 整理型態關鍵突破價位。", color=C_MUTED),
+        _text("股價觸及 V 整理型態關鍵突破價位。", color=C_MUTED),
         {"type":"separator","color":C_BORDER,"margin":"xl"},
         {"type":"box","layout":"horizontal","spacing":"sm","margin":"lg","contents":[
             {"type":"box","layout":"vertical","flex":1,"backgroundColor":"#FFFFFF",
@@ -105,7 +105,7 @@ def build_vcp_flex(event):
         elif info.get("volume_14_remaining_zhang") is not None:
             details.append(_text(f"距原1.4倍參考量尚差：{float(info['volume_14_remaining_zhang']):,.1f} 張（非觸發條件）",color=C_MUTED))
     if info.get("original_analyzer_just_broke") is not None:
-        details.append(_text("原始1.4倍VCP確認：" + ("是" if info["original_analyzer_just_broke"] else "否"),color=C_MUTED))
+        details.append(_text("原始1.4 倍 V 確認：" + ("是" if info["original_analyzer_just_broke"] else "否"),color=C_MUTED))
     contents.extend(details)
     if event.get("osc_label"):
         contents.append(_text(str(event["osc_label"]),color=RED,weight="bold"))
@@ -114,12 +114,12 @@ def build_vcp_flex(event):
     contents.extend([
         {"type":"box","layout":"vertical","backgroundColor":ORANGE,"cornerRadius":"lg",
          "paddingAll":"md","margin":"xl","contents":[
-            {"type":"text","text":"◆  VCP 突破確認","size":"md","weight":"bold","color":"#FFFFFF","align":"center"}]},
-        {**_text(f"◷  VCP 辨識成立  {str(event['recognition_time'])[:5]}",color=C_MUTED), "align":"center"},
+            {"type":"text","text":"◆  V 突破確認","size":"md","weight":"bold","color":"#FFFFFF","align":"center"}]},
+        {**_text(f"◷  V 辨識成立  {str(event['recognition_time'])[:5]}",color=C_MUTED), "align":"center"},
         {"type":"separator","color":C_BORDER,"margin":"xl"},
         {"type":"box","layout":"horizontal","contents":[
             {"type":"text","text":"辨識訊號・僅供參考","size":"xxs","color":C_MUTED,"flex":1},
             {"type":"text","text":"Trade Smart | Your Edge","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
     ])
-    result["altText"] = f"VCP 突破｜{event['name']} {event['stock_id']}｜Pivot {pivot:g}"
+    result["altText"] = f"V 突破｜{event['name']} {event['stock_id']}｜Pivot {pivot:g}"
     return result

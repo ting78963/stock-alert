@@ -79,6 +79,7 @@ def build_flex(e):
       {"type":"box","layout":"horizontal","alignItems":"center","margin":"lg","contents":[{"type":"text","text":cls,"size":"xl","weight":"bold","color":C_RED,"flex":0},{"type":"separator","margin":"md","color":C_RED},{"type":"text","text":spec["title"],"size":"md","weight":"bold","color":C_RED,"margin":"md","flex":0}]}
     ]
     source=str(e.get("recognition_source") or "").strip()
+    if source.upper() == "VCP":source="V"  # Display alias only; keep event data unchanged.
     if source:contents.append({"type":"text","text":f"辨識來源：{source}","size":"sm","color":C_MUTED,"margin":"sm","wrap":True})
     if cls=="P1":contents.append({"type":"text","contents":[{"type":"span","text":spec["daytrade"],"size":"xs","weight":"bold","color":C_GOLD},{"type":"span","text":"（漲幅非獲利）","size":"10px","weight":"regular","color":C_MUTED}],"size":"xs","weight":"bold","color":C_GOLD,"margin":"md","wrap":False})
     contents += [

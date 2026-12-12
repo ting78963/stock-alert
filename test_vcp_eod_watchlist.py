@@ -123,6 +123,9 @@ class EodTest(unittest.TestCase):
                 self.assertEqual(col["flex"],1)
                 self.assertTrue(all(t["align"]=="center" for t in col["contents"]))
         raw=json.dumps(flex,ensure_ascii=False)
+        self.assertIn("V 盤後簡報", raw)
+        self.assertNotIn("VCP", raw)
+        self.assertNotIn("買進", raw)
         for s in ("7,845","23,971","43,583","10:00 前","12:00 前","bold"):
             self.assertIn(s,raw)
         result["near"]=[dict(row,symbol=str(1000+i)) for i in range(1500)]
