@@ -44,8 +44,8 @@ def _font(n, fallback=14):
 
 
 def _align(node, parent):
-    value = node.get("align") or parent.get("alignItems")
-    return {"start":"left","center":"center","end":"right"}.get(value, "left")
+    value = node.get("align") or (parent.get("alignItems") if parent.get("layout") == "vertical" else None)
+    return {"start":"left","flex-start":"left","center":"center","end":"right","flex-end":"right"}.get(value, "left")
 
 
 def _margin(node, parent, i):
@@ -121,8 +121,10 @@ def _render(n, parent=None, reference=False):
     if reference:
         valign = {"start":"flex-start","end":"flex-end"}.get(n.get("alignItems"),"center")
         return f'<div style="display:flex;align-items:{valign};{style}">{"".join(cells)}</div>'
-    return (f'<div style="{style}"><table role="presentation" width="100%" '
-            f'cellpadding="0" cellspacing="0" style="border-collapse:collapse;"><tr>'
+    layout = "table-layout:fixed;" if items and all(map(weight,items)) else ""
+    width_attr, width_css = ('width="100%" ', "width:100%;") if any(map(weight,items)) else ("", "")
+    return (f'<div style="{style}"><table role="presentation" {width_attr}'
+            f'cellpadding="0" cellspacing="0" style="{width_css}{layout}border-collapse:collapse;"><tr>'
             f'{"".join(cells)}</tr></table></div>')
 
 

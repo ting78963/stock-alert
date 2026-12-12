@@ -50,7 +50,7 @@ def sample_report(n=6):
 
 def gallery(card):
     style = '''<style>
-    @page { size: 814px 1070px; margin:0; }
+    @page { size: 814px 1220px; margin:0; }
     * { box-sizing:border-box; }
     body { margin:0; color:#172331; background:#f1f3f6; font-family:"Noto Sans CJK TC",sans-serif; }
     main { max-width:814px; margin:auto; padding:24px 24px; }
