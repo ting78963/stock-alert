@@ -145,10 +145,11 @@ def build_flex(day: str, chip_status: str, chip_summary: dict | None,
     chip_summary = chip_summary or {}
     revenue_summary = revenue_summary or {}
     coverage = chip_summary.get("f10_coverage") or {}
-    chip_total = int(coverage.get("symbols") or target_count or 0)
+    chip_unknown = chip_status == "休市・無須更新" and not (coverage and chip_summary.get("trade_date"))
+    chip_total = 0 if chip_unknown else int(coverage.get("symbols") or target_count or 0)
     chip_complete = int(coverage.get("complete") or 0)
     chip_missing = max(chip_total - chip_complete, 0)
-    chip_trade_date = chip_summary.get("trade_date") or "—"
+    chip_trade_date = chip_summary.get("trade_date") or ("未能確認" if chip_unknown else "—")
 
     revenue_total = int(revenue_summary.get("symbols") or target_count or 0)
     revenue_valid = int(revenue_summary.get("updated") or 0)
@@ -547,7 +548,7 @@ def coordinate_upstream(state: dict, day: str, token: str, repo: str, branch: st
 def daily_tick(now: datetime, *, state_path, is_trading_day,
                chip_update, revenue_update, sender, clock=time.time,
                last_valid_reader=None, target_count: int = 0,
-               upstream_gate=None, current_data_reader=None) -> str:
+               upstream_gate=None, current_data_reader=None, prior_chip_reader=None) -> str:
     """One maintenance step. Failures are isolated; caller's scanner is untouched."""
     if now.tzinfo is None:
         return "timezone_unknown"
@@ -653,7 +654,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                     _save_atomic(path, state)
                     return _send_status_report(
                         state, path, day, local, sender, target_count,
-                        kind="failure",
+                        kind="failure", prior_chip_reader=prior_chip_reader,
                         chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
                         revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
                 return "upstream_wait"
@@ -674,7 +675,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
                 _save_atomic(path, state)
                 return _send_status_report(
                     state, path, day, local, sender, target_count,
-                    kind="failure",
+                    kind="failure", prior_chip_reader=prior_chip_reader,
                     chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
                     revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
             return "upstream_error_retry"
@@ -734,7 +735,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
         if failure_due and state.get("failure_report_status") == "pending":
             return _send_status_report(
                 state, path, day, local, sender, target_count,
-                kind="failure",
+                kind="failure", prior_chip_reader=prior_chip_reader,
                 chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
                 revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
         return "module_retry"
@@ -745,7 +746,7 @@ def daily_tick(now: datetime, *, state_path, is_trading_day,
     _save_atomic(path, state)
     return _send_status_report(
         state, path, day, local, sender, target_count,
-        kind="completion",
+        kind="completion", prior_chip_reader=prior_chip_reader,
         chip_status=_module_report_status(state["modules"]["chip"], trading, "chip"),
         revenue_status=_module_report_status(state["modules"]["revenue"], trading, "revenue"))
 
@@ -764,7 +765,7 @@ def _module_report_status(module: dict, trading, name: str) -> str:
 
 def _send_status_report(state: dict, path: Path, day: str, local: datetime,
                         sender, target_count: int, *, kind: str,
-                        chip_status: str, revenue_status: str) -> str:
+                        chip_status: str, revenue_status: str, prior_chip_reader=None) -> str:
     key = "failure_report_status" if kind == "failure" else "completion_report_status"
     if state.get(key) != "pending":
         return "report_already_attempted"
@@ -772,8 +773,14 @@ def _send_status_report(state: dict, path: Path, day: str, local: datetime,
     state["report_status"] = "attempted"
     _save_atomic(path, state)  # ambiguous LINE response is never blindly resent
     chip_state, revenue_state = state["modules"]["chip"], state["modules"]["revenue"]
+    chip_summary = chip_state.get("summary")
+    if chip_status == "休市・無須更新" and prior_chip_reader is not None:
+        try:
+            chip_summary = prior_chip_reader(day)
+        except Exception:
+            chip_summary = None  # Report as unknown, not zero; sending stays unchanged.
     card = build_flex(
-        day, chip_status, chip_state.get("summary"),
+        day, chip_status, chip_summary,
         revenue_status, revenue_state.get("summary"),
         completed_at=local.strftime("%H:%M"),
         chip_error=chip_state.get("last_error") or (
@@ -819,6 +826,36 @@ def _last_valid_date(db_path: str, module: str) -> str | None:
             ).fetchone()[0]
     except sqlite3.Error:
         return None
+
+
+def _prior_chip_summary(db_path: str, f10_db_path: str, day: str) -> dict | None:
+    """A closed day only displays the latest stored trading snapshot before it."""
+    import math
+    import sqlite3
+    from contextlib import closing
+    from research.snowyowl_chip_sync_v1 import load_f10_symbols
+
+    symbols = set(load_f10_symbols(f10_db_path))
+    if not symbols:
+        return None
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=0.35)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        rows = conn.execute(
+            "SELECT stock_id,trade_date,concentration_1d,concentration_3d,concentration_5d "
+            "FROM chip_concentration_latest WHERE trade_date=("
+            "SELECT MAX(trade_date) FROM chip_concentration_latest WHERE trade_date < ?)",
+            (day,)).fetchall()
+    relevant = [r for r in rows if str(r[0]) in symbols]
+    if not relevant:
+        return None
+    date = relevant[0][1]
+    if datetime.fromisoformat(date).date().isoformat() != date:
+        return None
+    complete = sum(all(v is not None and math.isfinite(float(v)) for v in r[2:5])
+                   for r in relevant)
+    return {"trade_date": date,
+            "f10_coverage": {"symbols": len(symbols), "complete": complete}}
 
 
 def _current_sync_summary(db_path: str, f10_db_path: str, module: str,
@@ -967,6 +1004,7 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             upstream_gate=upstream_gate,
             current_data_reader=lambda module, expected: _current_sync_summary(
                 db_path, f10_path, module, expected),
+            prior_chip_reader=lambda day: _prior_chip_summary(db_path, f10_path, day),
         )
     except BaseException as exc:
         print(f"[MARKET DATA MAINT] isolated failure type={type(exc).__name__}", flush=True)

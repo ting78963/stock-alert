@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime
@@ -225,6 +226,96 @@ class MonthlyMaintenanceRetryReportTests(unittest.TestCase):
         self.state_path.write_text(json.dumps(legacy), encoding="utf-8")
         migrated = maintenance._load(self.state_path, DAY)
         self.assertEqual(migrated["completion_report_status"], "failed")
+
+
+FRI="2027-04-09"
+SAT="2027-04-10"
+TZ=ZoneInfo("Asia/Taipei")
+
+
+class ClosedDayDisplayTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state.json"
+        self.cards = []
+        self.chip_summary = {"trade_date": FRI, "f10_coverage": {"symbols": 1000, "complete": 978}}
+        self.calls = []
+        self.chip_reads = []
+
+    def tick(self, *, open_day=False, prior_read_error=False, revenue_fail=False, new_periods=0, hour=21):
+        now = datetime.fromisoformat((FRI if open_day else SAT)+f"T{hour:02d}:00").replace(tzinfo=TZ)
+        def chip():
+            self.calls.append("chip")
+            if not open_day: self.fail("closed day must not update chips")
+            return self.chip_summary
+        def rev():
+            self.calls.append("revenue")
+            if revenue_fail: raise TimeoutError()
+            return {"symbols":1000, "updated":997, "new_period_count":new_periods,
+                    "data_updated_date":now.date().isoformat()}
+        def read(day):
+            self.chip_reads.append(day)
+            if prior_read_error: raise sqlite3.OperationalError("fixture")
+            return self.chip_summary
+        return maintenance.daily_tick(now, state_path=self.state, is_trading_day=lambda _:open_day,
+            chip_update=chip, revenue_update=rev, sender=lambda card:self.cards.append(card),
+            target_count=1000, prior_chip_reader=read, clock=lambda:1000)
+
+    def test_reports_closed_day_even_without_any_new_revenue_and_dedupes(self):
+        self.assertEqual(self.tick(), "reported")
+        rendered=json.dumps(self.cards[0], ensure_ascii=False)
+        for token in [FRI,"97.80%","1,000","978","22","休市・無須更新"]:
+            self.assertIn(token,rendered)
+        self.assertEqual(self.calls, ["revenue"])
+        self.assertEqual(self.tick(), "report_already_attempted")
+        self.assertEqual(self.chip_reads,[SAT])
+        self.assertEqual(len(self.cards),1)
+
+    def test_closed_day_with_new_month_keeps_normal_sending(self):
+        self.assertEqual(self.tick(new_periods=2), "reported")
+        rendered=json.dumps(self.cards[0],ensure_ascii=False)
+        self.assertIn("2 檔",rendered)
+        self.assertIn(FRI,rendered)
+
+    def test_closed_day_unreadable_database_does_not_fabricate_zero_or_block(self):
+        self.assertEqual(self.tick(prior_read_error=True), "reported")
+        rendered=json.dumps(self.cards[0],ensure_ascii=False)
+        self.assertIn("未能確認",rendered)
+        self.assertNotIn("0.00%",rendered)
+
+    def test_open_day_never_reads_previous_snapshot(self):
+        self.assertEqual(self.tick(open_day=True), "reported")
+        self.assertEqual(self.calls,["chip","revenue"])
+        self.assertEqual(self.chip_reads,[])
+        self.assertIn("97.80%",json.dumps(self.cards[0],ensure_ascii=False))
+
+    def test_no_sends_or_updates_before_preserved_time(self):
+        self.assertEqual(self.tick(hour=20), "not_due")
+        self.assertEqual(self.calls+self.cards+self.chip_reads,[])
+
+    def test_closed_day_failure_notification_preserved(self):
+        state=maintenance._initial(SAT)
+        state["modules"]["revenue"]["attempts"]=maintenance.MAX_ATTEMPTS-1
+        self.state.write_text(json.dumps(state))
+        self.assertEqual(self.tick(revenue_fail=True), "failure_reported")
+        self.assertIn("失敗",self.cards[0]["altText"])
+        self.assertIn("97.80%",json.dumps(self.cards[0],ensure_ascii=False))
+
+    def test_prior_summary_uses_current_universe_and_only_last_prior_day(self):
+        f10=self.root/"f10.db"
+        db=self.root/"stock.db"
+        with sqlite3.connect(f10) as c:
+            c.executescript("CREATE TABLE member(symbol TEXT); INSERT INTO member VALUES ('1101'),('1102'),('1103')")
+        with sqlite3.connect(db) as c:
+            c.execute("CREATE TABLE chip_concentration_latest(stock_id,trade_date,concentration_1d,concentration_3d,concentration_5d)")
+            c.executemany("INSERT INTO chip_concentration_latest VALUES (?,?,?,?,?)",[
+                ("1101",FRI,1,2,3), ("1102",FRI,1,None,3), ("1103","2027-04-08",1,2,3),
+                ("2330",FRI,1,2,3), ("1101",SAT,1,2,3),
+            ])
+        self.assertEqual(maintenance._prior_chip_summary(db, f10, SAT), {
+            "trade_date":FRI,"f10_coverage":{"symbols":3,"complete":1}})
 
 
 if __name__ == "__main__":
