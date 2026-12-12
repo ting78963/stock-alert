@@ -67,7 +67,7 @@ jobs:
           for arm in base candidate; do
             name="f10-hardcap-$arm"
             mkdir -p "$root/work/$arm"
-            docker create --name "$name" --network=none --read-only --cap-drop=ALL               --security-opt=no-new-privileges --memory=512m --memory-swap=512m --cpus=0.5               --env PYTHONDONTWRITEBYTECODE=1               --mount "type=bind,source=$root/input,target=/fixture,readonly"               --mount "type=bind,source=$root/work/$arm,target=/tmp"               python:3.12-slim python -B /fixture/gate.py "$arm" >/dev/null
+            docker create --name "$name" --network=none --read-only --cap-drop=ALL               --user "$(id -u):$(id -g)" --security-opt=no-new-privileges --memory=512m --memory-swap=512m --cpus=0.5               --env PYTHONDONTWRITEBYTECODE=1               --mount "type=bind,source=$root/input,target=/fixture,readonly"               --mount "type=bind,source=$root/work/$arm,target=/tmp"               python:3.12-slim python -B /fixture/gate.py "$arm" >/dev/null
             docker start "$name" >/dev/null
             exitcode="$(docker wait "$name")"
             docker logs "$name"
