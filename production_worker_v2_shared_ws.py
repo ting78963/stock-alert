@@ -8,13 +8,16 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 from twse_session_gate_v1 import is_scheduled_open
 from group_limit_up import monitor_loop as group_limit_up_monitor_loop
+from shared_ws_subscriptions_v1 import CandleSubscriptions
 
 BASE=Path(__file__).resolve().parent
 A=BASE/"fugle_a_scanner_v2_4.py"; BR=BASE/"fugle_b_live_runner_v2_p1_final.py"
 TPE=ZoneInfo("Asia/Taipei"); HOST="127.0.0.1"; PORT=int(os.environ.get("TREND_HANDOFF_PORT","8765"))
 LINE_SEND=os.environ.get("TREND_LINE_SEND","0").strip().lower() in {"1","true","yes","on"}
 STATE_ROOT=Path(os.environ.get("PRODUCTION_STATE_DIR",str(BASE/"_production_output")))
-_lock=threading.RLock(); _runners={}; _queues={}; _launching=set(); _subscribed=set(); _ws_app=None; _ws_ready=False
+_lock=threading.RLock(); _runners={}; _queues={}; _launching=set(); _ws_app=None; _ws_ready=False
+_ws_epoch_app=None; _ws_subscriptions=CandleSubscriptions()
+_ws_control_queue=queue.Queue(maxsize=4096)
 _last_ws_minute={}; _last_ws_fingerprint={}; _last_overflow_log={}
 _f14_done=set(); _f14_day=None; _f14_path=None
 
@@ -65,12 +68,12 @@ def f14_ensure_day(day):
         # Same lifecycle lock: exactly one rollover bootstrap; no half-switched DONE/CLAIM state.
         f14_bootstrap(day)
 
-def retire_runner(k,r=None,reason="line"):
+def retire_runner(k,r=None,reason="line",worker_exiting=False):
     sid=k.split("|",1)[1]
     with _lock:
         if r is not None and _runners.get(k) is not r: return
         if r is not None:r.retired=True
-        q=_queues.pop(k,None);_runners.pop(k,None);_launching.discard(k);_subscribed.discard(sid)
+        q=_queues.pop(k,None);_runners.pop(k,None);_launching.discard(k)
         _last_ws_minute.pop(k,None);_last_ws_fingerprint.pop(k,None);_last_overflow_log.pop(k,None)
     if q is not None:
         with q.mutex:
@@ -78,9 +81,13 @@ def retire_runner(k,r=None,reason="line"):
             q.queue.clear()
             q.unfinished_tasks-=dropped
             if q.unfinished_tasks<0:raise RuntimeError("B retirement queue accounting underflow")
-            q.queue.append(None)
-            q.unfinished_tasks+=1
-            q.not_empty.notify()
+            if not worker_exiting:
+                q.queue.append(None)
+                q.unfinished_tasks+=1
+                q.not_empty.notify()
+    with _lock:
+        if _ws_ready and not any(x.split("|",1)[1]==sid for x in _runners):
+            _ws_subscriptions.forget(sid,time.monotonic(),_send_ws_control)
     print(f"[B RETIRE] {k} reason={reason}; stop requested",flush=True)
 def key(day,sid): return f"{day}|{str(sid).zfill(4)}"
 def ws_fingerprint(row): return (row["minute"],row["open"],row["high"],row["low"],row["close"],row["volume"])
@@ -121,7 +128,8 @@ def worker_loop(k,r,q):
                 else:return
         except BaseException as e:
             print(f"[B FAIL CLOSED] {k} {type(e).__name__}: {e}; runner disabled",flush=True)
-            with _lock:_runners.pop(k,None);_queues.pop(k,None)
+            # Also retire the remote subscription on runner failure.
+            retire_runner(k,r,reason="failure",worker_exiting=True)
             return
         finally:
             q.task_done()
@@ -224,30 +232,89 @@ def launch_b(payload,dry_run=False):
         with _lock:_launching.discard(k)
         raise
 
-def subscribe_symbol(sid):
-    global _ws_app,_ws_ready
-    with _lock:
-        if sid in _subscribed:return
-        app=_ws_app
-        if app is not None and _ws_ready:
-            app.send(json.dumps({"event":"subscribe","data":{"channel":"candles","symbol":sid}}))
-            _subscribed.add(sid); print(f"[SHARED WS SUBSCRIBE] {sid}",flush=True)
+def _send_ws_control(event,data):
+    if not _ws_ready or _ws_app is None or _ws_epoch_app is not _ws_app:
+        return
+    packet={"event":event}
+    if data is not None:packet["data"]=data
+    state=_ws_subscriptions
+    if event=="subscribe":
+        symbol=data["symbol"]; ticket=(symbol,state.starting[symbol])
+    elif event=="unsubscribe":
+        matches=[(key,stamp) for key,stamp in state.stopping.items() if key[1]==data["id"]]
+        if len(matches)!=1:return
+        ticket=matches[0]
+    else:
+        ticket=state.probe
+    try:
+        _ws_control_queue.put_nowait((_ws_app,packet,ticket))
+    except queue.Full:
+        print(f"[SHARED WS CONTROL QUEUE FULL] {event}; pending",flush=True)
 
-def route_message(msg):
+
+def drain_ws_control_once(block=False):
+    """Transmit outside both lifecycle and Runner locks; False if idle."""
+    try:app,packet,ticket=_ws_control_queue.get(block=block)
+    except queue.Empty:return False
+    try:
+        with _lock:
+            state=_ws_subscriptions
+            current=_ws_ready and app is _ws_app and app is _ws_epoch_app
+            if current:
+                event=packet["event"]
+                if event=="subscribe":
+                    current=state.starting.get(ticket[0])==ticket[1]
+                elif event=="unsubscribe":
+                    current=state.stopping.get(ticket[0])==ticket[1]
+                else:
+                    current=state.probe is ticket
+        if current:
+            try:app.send(json.dumps(packet))
+            except Exception as exc:
+                print(f"[SHARED WS CONTROL SEND] {packet['event']} {type(exc).__name__}; pending",flush=True)
+    finally:_ws_control_queue.task_done()
+    return True
+
+
+def ws_control_loop():
+    while True:drain_ws_control_once(block=True)
+
+
+def subscribe_symbol(sid):
+    with _lock:
+        if (_ws_ready and _ws_epoch_app is _ws_app
+                and any(k.split("|",1)[1]==sid for k in _runners)):
+            _ws_subscriptions.want(sid,time.monotonic(),_send_ws_control)
+
+
+def maintain_ws_subscriptions(now=None):
+    with _lock:
+        if _ws_ready and _ws_epoch_app is _ws_app:
+            _ws_subscriptions.maintain(time.monotonic() if now is None else now,_send_ws_control)
+
+
+def route_message(msg,ws=None):
+    global _ws_ready,_ws_epoch_app
+    with _lock:
+        if ws is not None and ws is not _ws_app:return
     try:o=json.loads(msg)
     except:return
     ev=str(o.get("event","")) if isinstance(o,dict) else ""
     if ev in ("error","server_error"):
         print("[SHARED WS SERVER ERROR] "+str(o)[:300],flush=True);return
     if ev=="authenticated":
-        global _ws_ready
         with _lock:
-            _ws_ready=True
+            if _ws_app is None or (ws is not None and ws is not _ws_app):return
+            if _ws_ready and _ws_epoch_app is _ws_app:return
+            _ws_epoch_app=_ws_app;_ws_ready=True;_ws_subscriptions.reset()
             syms=sorted({k.split("|")[1] for k in _runners})
-            for sid in syms:
-                _ws_app.send(json.dumps({"event":"subscribe","data":{"channel":"candles","symbol":sid}}))
-                _subscribed.add(sid)
+            for sid in syms:subscribe_symbol(sid)
         print(f"[SHARED WS] authenticated; subscriptions={len(syms)}",flush=True);return
+    if ev in ("subscribed","unsubscribed","subscriptions"):
+        with _lock:
+            if _ws_ready and _ws_epoch_app is _ws_app and (ws is None or ws is _ws_app):
+                _ws_subscriptions.receive(ev,o.get("data"),time.monotonic(),_send_ws_control)
+        return
     stack=[o]
     while stack:
         x=stack.pop()
@@ -278,23 +345,24 @@ def route_message(msg):
         # completed-minute state; exact duplicates can be dropped, but a changed
         # same-minute OHLCV revision must reach Runner.merge() for reconciliation.
         with _lock:
+            if (ws is not None and ws is not _ws_app) or _queues.get(k) is not q:return
             if _last_ws_minute.get(k)==minute and _last_ws_fingerprint.get(k)==ws_fingerprint(row):return
-        with q.mutex:
-            for i in range(len(q.queue)-1,-1,-1):
-                z=q.queue[i]
-                if isinstance(z,dict) and z.get("minute")==minute:
-                    q.queue[i]=row
-                    return
-        try:q.put_nowait(row)
-        except queue.Full:
-            now=time.monotonic(); last=_last_overflow_log.get(k,0.0)
-            if now-last>=5.0:
-                _last_overflow_log[k]=now
-                print(f"[B FAIL CLOSED] {k} queue overflow size={q.qsize()}; NO PRODUCTION SIGNAL",flush=True)
+            with q.mutex:
+                for i in range(len(q.queue)-1,-1,-1):
+                    z=q.queue[i]
+                    if isinstance(z,dict) and z.get("minute")==minute:
+                        q.queue[i]=row
+                        return
+            try:q.put_nowait(row)
+            except queue.Full:
+                now=time.monotonic(); last=_last_overflow_log.get(k,0.0)
+                if now-last>=5.0:
+                    _last_overflow_log[k]=now
+                    print(f"[B FAIL CLOSED] {k} queue overflow size={q.qsize()}; NO PRODUCTION SIGNAL",flush=True)
         return
 
 def shared_ws_loop():
-    global _ws_app,_ws_ready
+    global _ws_app,_ws_ready,_ws_epoch_app
     import websocket
     M=runner_module(); dummy_url=M["Runner"].ws_url
     # recover the same audited WS URL without constructing a Runner
@@ -304,15 +372,17 @@ def shared_ws_loop():
     if not urls:raise RuntimeError("Cannot recover proven Fugle WS URL")
     url=urls[0]; api=os.environ["FUGLE_API_KEY"].strip(); backoff=2
     while True:
-        with _lock:_subscribed.clear();_ws_ready=False
+        with _lock:_ws_subscriptions.reset();_ws_ready=False;_ws_epoch_app=None
         def on_open(ws):ws.send(json.dumps({"event":"auth","data":{"apikey":api}}))
-        def on_message(ws,msg):route_message(msg)
+        def on_message(ws,msg):route_message(msg,ws)
         def on_error(ws,e):print("[SHARED WS ERROR] "+repr(e),flush=True)
         def on_close(ws,*a):print("[SHARED WS] closed",flush=True)
         app=websocket.WebSocketApp(url,on_open=on_open,on_message=on_message,on_error=on_error,on_close=on_close)
         with _lock:_ws_app=app
         app.run_forever()
-        with _lock:_ws_app=None;_ws_ready=False
+        with _lock:
+            if _ws_app is app:
+                _ws_app=None;_ws_ready=False;_ws_epoch_app=None;_ws_subscriptions.reset()
         # Before resubscribe, reconcile every active B from completed REST bars.
         with _lock:rs=list(_runners.items())
         for k,r in rs:
@@ -325,6 +395,7 @@ def shared_ws_loop():
 
 def clock_loop():
     while True:
+        maintain_ws_subscriptions()
         with _lock:rs=list(_runners.items())
         for k,r in rs:
             try:
@@ -853,6 +924,7 @@ def main():
     _restart_post_boot_check()
     threading.Thread(target=f10_maintenance_loop,name="f10-maint",daemon=True).start();threading.Thread(target=daily_history_maintenance_loop,name="a-daily-maint",daemon=True).start();wait_session()
     threading.Thread(target=serve,daemon=True).start()
+    threading.Thread(target=ws_control_loop,name="b-ws-control",daemon=True).start()
     threading.Thread(target=shared_ws_loop,daemon=True).start()
     threading.Thread(target=clock_loop,daemon=True).start()
     # Limit-up notifications are owned exclusively by the web service.
