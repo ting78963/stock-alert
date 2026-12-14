@@ -8,6 +8,8 @@ import copy
 import math
 from line_signal_notifier_v3 import build_flex, C_MUTED, C_BORDER, C_TEXT
 
+from line_recognition_banner_v1 import recognition_banner
+
 ORANGE = "#E87900"
 RED = "#B4232C"
 
@@ -112,9 +114,7 @@ def build_vcp_flex(event):
     for label in event.get("indicator_labels") or []:
         contents.append(_text(str(label),color=ORANGE if ("黃金交叉" in str(label) or "準備交叉" in str(label)) else RED,weight="bold"))
     contents.extend([
-        {"type":"box","layout":"vertical","backgroundColor":ORANGE,"cornerRadius":"lg",
-         "paddingAll":"md","margin":"xl","contents":[
-            {"type":"text","text":"◆  V 突破確認","size":"md","weight":"bold","color":"#FFFFFF","align":"center"}]},
+        recognition_banner(price,event.get("change_pct"),ORANGE),
         {**_text(f"◷  V 辨識成立  {str(event['recognition_time'])[:5]}",color=C_MUTED), "align":"center"},
         {"type":"separator","color":C_BORDER,"margin":"xl"},
         {"type":"box","layout":"horizontal","contents":[

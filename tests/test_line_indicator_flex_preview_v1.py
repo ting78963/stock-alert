@@ -5,6 +5,7 @@ from line_indicator_flex_preview_v1 import (
     ORANGE, RED, GREEN, advantage_lines, enrich_preview, indicator_lines,
 )
 from line_signal_notifier_v3 import build_flex
+from line_recognition_banner_v1 import is_recognition_banner_text
 
 
 def event():
@@ -32,7 +33,7 @@ def rich_indicators(hint):
 
 def texts(node):
     if isinstance(node, dict):
-        result = [node["text"]] if node.get("type") == "text" else []
+        result = [node["text"]] if node.get("type") in ("text", "span") and "text" in node else []
         for key, value in node.items():
             if key != "text":result.extend(texts(value))
         return result
@@ -60,7 +61,9 @@ def main_wine_palette(node):
     for item in walk(node):
         if item.get("color") in colors:
             item["color"] = colors[item["color"]]
-        if item.get("backgroundColor") == "#981B25":
+        if item.get("backgroundColor") == "#981B25" and not any(
+            is_recognition_banner_text(child) for child in item.get("contents", [])
+        ):
             item["backgroundColor"] = "#FFFFFF"
             for child in item.get("contents", []):
                 if child.get("type") == "text":
@@ -160,8 +163,9 @@ class QualityFlexStyleTests(unittest.TestCase):
         body = card["contents"]["body"]
         nodes = list(walk(body))
         self.assertNotIn("QUANT TREND DETECTION", [n.get("text") for n in nodes])
-        quant = next(n for n in nodes if n.get("text") == "量化趨勢辨識")
-        self.assertEqual((quant["size"], quant["weight"], quant["align"]), ("md", "bold", "center"))
+        quant = next(n for n in nodes if is_recognition_banner_text(n))
+        self.assertEqual(quant["align"], "center")
+        self.assertEqual([x["weight"] for x in quant["contents"]], ["regular","bold","regular","bold"])
         quant_box = next(n for n in nodes if quant in n.get("contents", []))
         self.assertEqual((quant_box["backgroundColor"], quant_box["cornerRadius"]),
                          ("#981B25", "lg"))

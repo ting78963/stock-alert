@@ -4,6 +4,7 @@ No I/O, no sends, no changes to signal event or retry identity.
 Call enrich_preview(base_flex, indicators) on a copy of the original card.
 """
 from copy import deepcopy
+from line_recognition_banner_v1 import is_recognition_banner_text
 
 ORANGE="#E67E22"
 GRAY="#8A8F98"
@@ -68,9 +69,13 @@ def _special_palette(node):
                 ORANGE:"#F4D69B",RED:"#FFFFFF",GREEN:"#9CE6B5"}
         if node.get("color") in colors:node["color"]=colors[node["color"]]
         if node.get("backgroundColor")=="#981B25":
-            node["backgroundColor"]="#FFFFFF"
-            for child in node.get("contents",[]):
-                if child.get("type")=="text":child["color"]="#801B2B"
+            if any(is_recognition_banner_text(child) for child in node.get("contents",[])):
+                # Six-advantage card keeps its wine palette. A white bar cannot carry white copy.
+                node["backgroundColor"]="#981B25"
+            else:
+                node["backgroundColor"]="#FFFFFF"
+                for child in node.get("contents",[]):
+                    if child.get("type")=="text":child["color"]="#801B2B"
         for child in node.get("contents",[]):_special_palette(child)
 
 def enrich_preview(base_flex,indicators):

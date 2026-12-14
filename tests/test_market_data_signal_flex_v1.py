@@ -32,7 +32,7 @@ def _walk(node):
 
 
 def _texts(node):
-    return [x["text"] for x in _walk(node) if x.get("type") == "text"]
+    return [x["text"] for x in _walk(node) if x.get("type") in ("text", "span") and "text" in x]
 
 
 def _event():
@@ -312,7 +312,7 @@ class MarketFlexTests(TestCase):
                 final = add_market_data_to_flex(styled, _event(), self.db)
             texts = _texts(final)
             self.assertLess(texts.index("20MA✦ 今日站上"), texts.index("籌碼集中度"))
-            self.assertLess(texts.index("12/04 資料"), texts.index("量化趨勢辨識"))
+            self.assertLess(texts.index("12/04 資料"), texts.index("量化辨識"))
             bubble_bytes = len(json.dumps(
                 final["contents"], ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8"))
