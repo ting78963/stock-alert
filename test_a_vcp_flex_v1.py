@@ -27,7 +27,7 @@ class VcpFlexTests(unittest.TestCase):
         self.assertIn("週KD✦ 黃金交叉", data)
         self.assertNotIn("買進", data)
         self.assertNotIn("VCP", data)
-        self.assertIn("V 突破確認", data)
+        self.assertIn("量化辨識", data)
         self.assertIn("辨識來源：V", data)
 
     def test_approved_color_contrast(self):
