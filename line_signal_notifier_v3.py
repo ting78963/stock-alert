@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse, json, os, re, uuid, urllib.error, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from line_recognition_banner_v1 import recognition_banner, is_recognition_banner_text
 
 ENDPOINT = "https://api.line.me/v2/bot/message/push"
 C_RED = "#B4232C"
@@ -87,7 +88,7 @@ def build_flex(e):
       {"type":"text","text":"歷史回測區間","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
       {"type":"box","layout":"horizontal","margin":"lg","spacing":"sm","contents":[stat_cell("統計基準",spec["target"],5),stat_cell("常見天數",spec["common"],5),stat_cell("多數天數",spec["majority"],5),stat_cell("最大延伸",spec["extension"],7)]},
       {"type":"text","text":"最大延伸為15日內歷史樣本最大幅度之平均值","size":"xxs","color":C_MUTED,"margin":"sm","wrap":True},
-      {"type":"box","layout":"vertical","backgroundColor":C_RED_DARK,"cornerRadius":"lg","paddingAll":"md","margin":"xl","contents":[{"type":"text","text":"量化趨勢辨識","size":"md","weight":"bold","color":C_WHITE,"align":"center"}]},
+      recognition_banner(e.get("recognition_price"),e.get("recognition_gain_pct"),C_RED_DARK),
       {"type":"text","text":f"◷  辨識時間  {recog}","size":"sm","color":C_MUTED,"align":"center","margin":"md"},{"type":"separator","color":C_BORDER,"margin":"xl"},
       {"type":"box","layout":"horizontal","margin":"md","contents":[{"type":"text","text":"歷史統計・非交易建議","size":"xxs","color":C_MUTED,"flex":1},{"type":"text","text":"歷史統計不代表未來表現","size":"xxs","color":C_MUTED,"align":"end","flex":1}]}
     ]
@@ -444,7 +445,7 @@ def add_market_data_to_flex(flex, event, db_path=None):
             return False
         return any(
             isinstance(child, dict) and child.get("type") == "text"
-            and "量化趨勢辨識" in str(child.get("text", ""))
+            and (is_recognition_banner_text(child) or "量化趨勢辨識" in str(child.get("text", "")))
             for child in node.get("contents", [])
         )
 
