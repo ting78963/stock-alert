@@ -290,6 +290,11 @@ class Runner:
             print(f"[F13 CHECKPOINT] restore failed -> safe rebuild: {e!r}")
             self._f13_reset();return False
 
+    def _recognition_quote(self, minute):
+        # The original completed recognition bar, never execution_open or the latest bar.
+        from line_recognition_banner_v1 import recognition_quote
+        return recognition_quote(self.rows.get(nt(minute), {}).get("close"), getattr(self,"pc",None))
+
     def evaluate(self,through,origin):
         if self.retired:return
         d=self.df(through)
@@ -313,6 +318,7 @@ class Runner:
                 e={"schema":"b_signal_event_v1","date":self.date,"stock_id":self.sid,
                    "signal_class":typ,"discovered_at":self.disc,"recognition_time":recog,
                     "stock_name":self.stock_name,"recognition_source":self.recognition_source,
+           **self._recognition_quote(recog),
                    "live_known_time":live,"signal_emitted_at_feed_through":nt(through),
                    "a2_end":a.get("a2_end"),"a2_vr":float(a["a2_vr"]),
                    "early_high_pct":float(a["early_high_pct"]),
@@ -348,6 +354,7 @@ class Runner:
         e={"schema":"b_signal_event_v2","date":self.date,"stock_id":self.sid,
            "signal_class":"P1","discovered_at":self.disc,
             "stock_name":self.stock_name,"recognition_source":self.recognition_source,
+           **self._recognition_quote(recog),
            "a1_time":p.get("a1_time"),"p1_time":p.get("p1_time"),
            "post_p1_entry_time":p.get("post_p1_entry_time"),
            "post_p1_entry_open":p.get("post_p1_entry_open"),
