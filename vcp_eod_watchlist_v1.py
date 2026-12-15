@@ -112,6 +112,10 @@ def scan_database(day, db_path, f10_path, metadata_path, selector):
 def build_flex(result):
     """White V4 brief as independent vertical messages."""
     import json
+    # Filter only the presentation; preserve the full classification result.
+    result = {**result, "near": sorted(
+        (row for row in result["near"] if 0 <= row["reference_distance"] <= 10),
+        key=lambda row: (row["reference_distance"], row["symbol"]))}
     def t(value, color="#202124", size="sm", align="start"):
         return {"type":"text","text":str(value),"color":color,"size":size,"weight":"bold","wrap":True,"align":align}
     def box(items, layout="vertical", **kw):
