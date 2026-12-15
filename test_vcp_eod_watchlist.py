@@ -135,6 +135,31 @@ class EodTest(unittest.TestCase):
         self.assertTrue(all(len(json.dumps(m["contents"],ensure_ascii=False,separators=(",",":")).encode())<=29000 for m in flex))
         self.assertNotIn("未列出",json.dumps(flex,ensure_ascii=False))
 
+    def test_display_distance_boundary(self):
+        import json
+        from copy import deepcopy
+        row=classify(self.selector,"2330",self.bars())
+        near=[dict(row,symbol=str(1000+i),name="BOUNDARY",reference_distance=d)
+              for i,d in enumerate((10.01,10,5,0,9,1,2,3,15,-0.01))]
+        first=dict(row,symbol="9999",name="FIRST",reference_distance=20)
+        result=dict(day="2026-11-26",near=near,first_breakout=[first],evaluated=11,missing_metadata=0,missing_history=0)
+        original=deepcopy(result)
+        flex=build_flex(result)
+        raw=json.dumps(flex,ensure_ascii=False)
+        self.assertEqual(len(flex),2)
+        self.assertIn("即將突破｜7 檔",raw)
+        self.assertIn("首次突破｜1 檔",raw)
+        expected=[3,5,6,7,2,4,1]
+        positions=[raw.index(str(1000+i)+" BOUNDARY") for i in expected]
+        self.assertEqual(positions,sorted(positions))
+        for i in (0,8,9):
+            self.assertNotIn(str(1000+i)+" BOUNDARY",raw)
+        self.assertIn("9999 FIRST",raw)
+        self.assertEqual(result,original)
+        result["near"]=[near[0]]
+        result["first_breakout"]=[]
+        self.assertEqual(json.dumps(build_flex(result),ensure_ascii=False).count("無符合股票"),2)
+
     def test_flex(self):
         result=dict(day="2026-11-26",near=[],first_breakout=[],evaluated=1,missing_metadata=0,missing_history=0)
         self.assertEqual(build_flex(result)[0]["type"],"flex")
