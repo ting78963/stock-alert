@@ -117,9 +117,9 @@ def row(r):
            and int(value[:2])<24 and int(value[3:])<60)
   if valid_hhmm(actual) and valid_hhmm(replay) and actual>replay:
    midc=[{"type":"text","size":"sm","color":TEXT,"wrap":False,"contents":[
-       {"type":"span","text":actual,"size":"13px","color":TEXT},
+       {"type":"span","text":replay,"size":"13px","color":TEXT},
        {"type":"span","text":"/","size":"13px","color":TEXT},
-       {"type":"span","text":replay,"size":"13px","color":MUTED}]}]
+       {"type":"span","text":actual,"size":"13px","color":MUTED}]}]
  if r["delay_seconds"]>0:midc.append({"type":"box","layout":"vertical","backgroundColor":DELAY,"cornerRadius":"sm","paddingAll":"xs","margin":"xs","contents":[tx(dtxt(r["delay_seconds"]),"xxs",RED,"bold","center")]})
  else:midc.append(tx("—","xxs",MUTED))
  mid={"type":"box","layout":"vertical","flex":9,"contents":midc};right={"type":"box","layout":"vertical","flex":11,"alignItems":"flex-end","contents":[tx(pc(r["recognition_gain_pct"]),"sm",RED),tx(pc(r["close_gain_pct"]),"sm",RED,"bold")]}
