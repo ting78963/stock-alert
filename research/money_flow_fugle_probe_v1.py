@@ -74,13 +74,18 @@ def summary(s):
 
 @contextmanager
 def checkpoint_lock(path):
-    lock=path.with_name(path.name+".lock")
-    fd=os.open(str(lock),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    # SQLite releases the OS lock on process death. Keep the lease file;
+    # unlinking an active lock can allow two writers to own different inodes.
+    import sqlite3
+    lease=sqlite3.connect(str(path)+".lease.sqlite",timeout=0,isolation_level=None)
     try:
-        os.close(fd)
+        try:
+            lease.execute("BEGIN EXCLUSIVE")
+        except sqlite3.Error:
+            raise ValueError("checkpoint already in use") from None
         yield
     finally:
-        lock.unlink()
+        lease.close()
 
 
 def run(args):
@@ -89,7 +94,10 @@ def run(args):
     if not args.budget_db or not args.checkpoint or not args.expected_date or args.max_requests<1:
         raise ValueError("persistent budget, checkpoint and date required")
     paths=[Path(x).resolve() for x in (args.budget_db,args.checkpoint,args.quota_evidence) if x]
-    if len(paths)!=3 or len(set(paths))!=3 or not Path(args.checkpoint).is_absolute():
+    lease_paths=[Path(str(Path(args.checkpoint).resolve())+".lease.sqlite"),
+                 Path(str(Path(args.budget_db).resolve())+".lease.sqlite")]
+    if (len(paths)!=3 or len(set(paths+lease_paths))!=5
+        or not Path(args.checkpoint).is_absolute()):
         raise ValueError("distinct absolute research paths required")
     evidence=load_evidence(args.quota_evidence,time.time())
     key=os.environ.get("FUGLE_API_KEY","").strip()

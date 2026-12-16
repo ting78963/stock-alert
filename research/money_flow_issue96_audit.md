@@ -75,3 +75,35 @@ requires explicit review. Do not reset the database to bypass a limit.
 Offline tests use synthetic data and mocked HTTP. Test runtime and Python
 allocation peaks are environment dependent; they are not production RSS or
 Fugle telemetry. No real request was issued by the tests.
+
+
+## 2026-12-16 quota follow-up
+
+User confirmed Developer monthly plan, published intraday 600/min. This is
+account-plan evidence from the user, not independently verified endpoint grouping.
+Public pricing lists snapshot separately at 600/min and historical at 60/min.
+No explicit shared-limit guarantee was found in public documentation.
+
+Render worker live deploy b3c3f3c at 18:14:40 Asia/Taipei, after the session.
+The session version was b392d873. Both versions use A --interval 5 and two
+TSE/OTC snapshot calls per successful scan. Nominal 2 * 60 / 5 = 24 snapshot
+requests/minute, excluding failures, overhead and other consumers. This is not
+an observed peak and must not be subtracted from intraday 600 without verified
+rate-group rules. History is queued and has 429 backoff, not an account-wide
+RPM cap. B REST backfill and other callers add variable load.
+
+Read-only Render log query for 2026-12-16 09:00–13:30 Asia/Taipei, worker
+srv-dasvnou0tbcc7399tl90, found no rpm/quota/request_count counters. A text
+match for 429 was an unrelated numeric fragment, not an HTTP 429. Log lines
+are not request telemetry. Actual mean and peak RPM remain UNKNOWN.
+
+Verified allocatable capacity is 0 requests/minute until shared rate-group
+rules, complete production peak and a reserve are evidenced. Conditional
+capacity is max(0, 600 - measured_peak - reserve) only if 600 applies to the
+entire verified group. Snapshot, historical and other account consumers must
+be included according to provider-confirmed grouping.
+
+The probe now uses an OS-released SQLite checkpoint lease. A killed process
+cannot strand an exclusive lock file. Evidence requires explicit rate-group
+verification plus quota and peak references. Offline tests include killing a
+child holding the checkpoint and immediate reacquisition. No Fugle calls made.

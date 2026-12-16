@@ -12,7 +12,7 @@ from money_flow_v1 import reconcile_minute
 T=datetime(2026,12,16,9,0,tzinfo=timezone.utc)
 def evidence():
     return {"reference":"synthetic-fixture","endpoint":"stock/intraday/trades",
-            "account_scope":"fixture","account_rpm":60,"production_peak_rpm":40,
+            "account_scope":"fixture","scope_verified":True,"quota_reference":"fixture","peak_reference":"fixture","account_rpm":60,"production_peak_rpm":40,
             "reserve_rpm":10,"total_research_requests":3,"shares_per_unit":1000,
             "verified_at":(T-timedelta(hours=1)).isoformat(),
             "expires_at":(T+timedelta(hours=1)).isoformat()}
@@ -79,3 +79,32 @@ class ReconciliationTests(unittest.TestCase):
         self.assertFalse(a["count_verified"])
         self.assertEqual(reconcile_minute("2330",T,1000,"2330",T,2,1000)["status"],"volume_mismatch")
         self.assertEqual(reconcile_minute("2330",T,0,"6166",T,0,1000)["status"],"invalid")
+
+
+class CrashRecoveryTests(unittest.TestCase):
+    def test_checkpoint_concurrent_then_killed(self):
+        from money_flow_fugle_probe_v1 import checkpoint_lock
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"cursor.json"
+            code=("import sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); "
+                  "from money_flow_fugle_probe_v1 import checkpoint_lock; "
+                  "ctx=checkpoint_lock(Path(sys.argv[2])); ctx.__enter__(); "
+                  "print('locked',flush=True); sys.stdin.read()")
+            child=subprocess.Popen([sys.executable,"-c",code,str(Path(__file__).resolve().parent),str(path)],
+                                   stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                self.assertEqual(child.stdout.readline().strip(),"locked")
+                with self.assertRaises(ValueError):
+                    with checkpoint_lock(path): pass
+            finally:
+                child.kill()
+                child.communicate(timeout=10)
+            with checkpoint_lock(path):
+                self.assertTrue(Path(str(path)+".lease.sqlite").exists())
+
+    def test_unknown_headroom_is_zero(self):
+        from money_flow_budget_v1 import safe_headroom
+        self.assertEqual(safe_headroom(600,None,50,True),0)
+        self.assertEqual(safe_headroom(600,200,50,False),0)
+        self.assertEqual(safe_headroom(600,200,50,True),350)
+        self.assertEqual(safe_headroom(600,590,50,True),0)

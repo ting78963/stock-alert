@@ -116,7 +116,7 @@ def args(path,max_requests):
     evidence=path.parent/"evidence.json"
     if not evidence.exists():
         evidence.write_text(json.dumps({"reference":"synthetic-only","endpoint":"stock/intraday/trades",
-            "account_scope":"fixture","account_rpm":100,"production_peak_rpm":10,
+            "account_scope":"fixture","scope_verified":True,"quota_reference":"fixture","peak_reference":"fixture","account_rpm":100,"production_peak_rpm":10,
             "reserve_rpm":10,"total_research_requests":10,"shares_per_unit":1000,
             "verified_at":"2026-12-15T00:00:00+00:00","expires_at":"2026-12-18T00:00:00+00:00"}))
     return SimpleNamespace(execute=True,quota_evidence=str(evidence),budget_db=str(path.parent/"budget.sqlite"),

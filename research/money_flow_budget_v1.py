@@ -9,15 +9,29 @@ from pathlib import Path
 ENDPOINT="stock/intraday/trades"
 
 
+def safe_headroom(account_rpm, production_peak_rpm, reserve_rpm, scope_verified):
+    """Zero allocatable until the same rate group and measured peak are verified."""
+    if not scope_verified or any(type(x) is not int for x in
+                                 (account_rpm,production_peak_rpm,reserve_rpm)):
+        return 0
+    if account_rpm<=0 or production_peak_rpm<0 or reserve_rpm<=0:
+        return 0
+    return max(0,account_rpm-production_peak_rpm-reserve_rpm)
+
+
 def load_evidence(path, now):
     if not path:
         raise ValueError("verified evidence file required")
     e=json.loads(Path(path).read_text(encoding="utf-8"))
     required=("reference","endpoint","account_scope","account_rpm","production_peak_rpm",
-              "reserve_rpm","total_research_requests","verified_at","expires_at","shares_per_unit")
+              "reserve_rpm","total_research_requests","verified_at","expires_at","shares_per_unit",
+              "scope_verified","quota_reference","peak_reference")
     if any(k not in e for k in required) or not all(isinstance(e[k],str) and e[k].strip()
             for k in ("reference","endpoint","account_scope")):
         raise ValueError("incomplete evidence")
+    if (e["scope_verified"] is not True or not all(isinstance(e[k],str) and e[k].strip()
+            for k in ("quota_reference","peak_reference"))):
+        raise ValueError("rate group and peak evidence required")
     if e["endpoint"]!=ENDPOINT:
         raise ValueError("wrong endpoint")
     for k in ("account_rpm","production_peak_rpm","reserve_rpm","total_research_requests","shares_per_unit"):
@@ -25,7 +39,7 @@ def load_evidence(path, now):
             raise ValueError("invalid evidence quantity")
     if min(e["reserve_rpm"],e["total_research_requests"],e["shares_per_unit"])<1:
         raise ValueError("invalid reserve or budget")
-    if e["account_rpm"]-e["production_peak_rpm"]-e["reserve_rpm"]<1:
+    if not safe_headroom(e["account_rpm"],e["production_peak_rpm"],e["reserve_rpm"],e["scope_verified"]):
         raise ValueError("no verified headroom")
     def stamp(s):
         d=datetime.fromisoformat(s.replace("Z","+00:00"))
