@@ -304,3 +304,22 @@ class ResearchStore:
 
     def close(self):
         self.db.close()
+
+
+def reconcile_minute(symbol, minute, traded_shares, candle_symbol, candle_minute,
+                     candle_volume, shares_per_unit, independent_count=None):
+    """Independent candle endpoint can check volume, not trade count or identity.
+
+    Never creates a Coverage proof from volume agreement alone.
+    """
+    if (symbol != candle_symbol or minute != candle_minute or not aligned(minute)
+        or type(shares_per_unit) is not int or shares_per_unit <= 0
+        or candle_volume is None or candle_volume < 0 or traded_shares < 0):
+        return {"status":"invalid","count_verified":False}
+    expected=Decimal(str(candle_volume))*shares_per_unit
+    if not expected.is_finite() or expected != expected.to_integral_value():
+        return {"status":"invalid","count_verified":False}
+    match=expected==traded_shares
+    return {"status":"volume_match_count_unverified" if match else "volume_mismatch",
+            "expected_shares":int(expected),"count_verified":False,
+            "independent_count_available":independent_count is not None}

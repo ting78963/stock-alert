@@ -12,6 +12,8 @@ from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from money_flow_v1 import side_of
+from money_flow_budget_v1 import Budget, load_evidence
+from contextlib import contextmanager
 
 TPE=ZoneInfo("Asia/Taipei")
 BASE="https://api.fugle.tw/marketdata/v1.0/stock/intraday/trades/"
@@ -66,42 +68,48 @@ def summary(s):
     return {"date":s["day"],"requests":s["requests"],"offset":s["offset"],
             "pagination_exhausted":s["exhausted"],"trade_count":count,"shares":shares,
             "amount":str(amount),"sides":s["sides"],"last_volume_raw":s["last_volume"],
-            "volume_difference_shares":shares-expected if expected is not None else None,
-            "note":"Volume reconciliation assumes verified common units and matching session scope."}
-
-
-def summary(s):
-    count=sum(v["count"] for v in s["sides"].values())
-    shares=sum(v["shares"] for v in s["sides"].values())
-    amount=sum((Decimal(v["amount"]) for v in s["sides"].values()),Decimal(0))
-    expected=Decimal(s["last_volume"])*s["unit"] if s["last_volume"] is not None else None
-    return {"date":s["day"],"requests":s["requests"],"offset":s["offset"],
-            "pagination_exhausted":s["exhausted"],"trade_count":count,"shares":shares,
-            "amount":str(amount),"sides":s["sides"],"last_volume_raw":s["last_volume"],
             "volume_difference_shares":str(shares-expected) if expected is not None else None,
             "note":"Reconciliation requires verified units and matching session scope."}
+
+
+@contextmanager
+def checkpoint_lock(path):
+    lock=path.with_name(path.name+".lock")
+    fd=os.open(str(lock),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    try:
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink()
 
 
 def run(args):
     if not args.execute:
         return {"status":"not_executed","requests":0}
-    if (not args.quota_evidence or args.account_rpm is None or args.production_peak_rpm is None
-        or args.reserve_rpm is None or args.shares_per_unit is None
-        or args.account_rpm<=0 or args.production_peak_rpm<0 or args.reserve_rpm<=0
-        or args.shares_per_unit<=0 or args.max_requests<1 or not args.expected_date):
-        raise ValueError("verified quota, production peak, reserve, date and units required")
-    headroom=args.account_rpm-args.production_peak_rpm-args.reserve_rpm
-    if headroom<1:
-        raise ValueError("no verified headroom")
+    if not args.budget_db or not args.checkpoint or not args.expected_date or args.max_requests<1:
+        raise ValueError("persistent budget, checkpoint and date required")
+    paths=[Path(x).resolve() for x in (args.budget_db,args.checkpoint,args.quota_evidence) if x]
+    if len(paths)!=3 or len(set(paths))!=3 or not Path(args.checkpoint).is_absolute():
+        raise ValueError("distinct absolute research paths required")
+    evidence=load_evidence(args.quota_evidence,time.time())
     key=os.environ.get("FUGLE_API_KEY","").strip()
     if not key:
         raise ValueError("missing key")
+    budget=Budget(args.budget_db,evidence)
+    try:
+        with checkpoint_lock(Path(args.checkpoint)):
+            return _run(args,evidence,key,budget)
+    finally:
+        budget.close()
+
+
+def _run(args,evidence,key,budget):
     # Checkpoint is private research data. Never store credentials.
     path=Path(args.checkpoint) if args.checkpoint else None
-    s=initial(args.symbol,args.expected_date,args.shares_per_unit)
+    s=initial(args.symbol,args.expected_date,evidence["shares_per_unit"])
     if path and path.exists():
         s=json.loads(path.read_text(encoding="utf-8"))
-        if (s["symbol"],s["day"],s["unit"])!=(args.symbol,args.expected_date,args.shares_per_unit):
+        if (s["symbol"],s["day"],s["unit"])!=(args.symbol,args.expected_date,evidence["shares_per_unit"]):
             raise ValueError("checkpoint identity mismatch")
     if s["requests"]>args.max_requests:
         raise ValueError("checkpoint exceeds total request budget")
@@ -111,12 +119,18 @@ def run(args):
         if time.monotonic()-start>=args.max_seconds:
             status="time_limit"
             break
-        if s["requests"]:
-            delay=60/headroom
-            if time.monotonic()-start+delay>=args.max_seconds:
-                status="time_limit"
-                break
-            time.sleep(delay)
+        # Reserve durably immediately before every HTTP attempt.
+        if load_evidence(args.quota_evidence,time.time())!=evidence:
+            raise ValueError("evidence changed")
+        decision,wait=budget.reserve(time.time())
+        if decision=="cooldown" and time.monotonic()-start+wait<args.max_seconds:
+            time.sleep(wait)
+            if load_evidence(args.quota_evidence,time.time())!=evidence:
+                raise ValueError("evidence changed")
+            decision,wait=budget.reserve(time.time())
+        if decision!="reserved":
+            status="budget_"+decision
+            break
         url=BASE+args.symbol+"?"+urllib.parse.urlencode({"offset":s["offset"],"limit":500,"sort":"asc"})
         req=urllib.request.Request(url,headers={"X-API-KEY":key,"Accept":"application/json"})
         s["requests"]+=1
@@ -131,6 +145,8 @@ def run(args):
             with urllib.request.urlopen(req,timeout=min(15,args.max_seconds)) as r:
                 body=json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code==429:
+                budget.backoff(time.time())
             status="http_"+str(e.code)
             break
         except (OSError,ValueError):
@@ -154,9 +170,8 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--symbol",choices=("2330","6166"),default="2330")
     p.add_argument("--execute",action="store_true")
-    p.add_argument("--quota-evidence",help="non-secret reference to operator-verified account and production peak")
-    for name in ("account-rpm","production-peak-rpm","reserve-rpm","shares-per-unit"):
-        p.add_argument("--"+name,type=int)
+    p.add_argument("--quota-evidence",help="private non-secret verified evidence JSON path")
+    p.add_argument("--budget-db",help="absolute shared durable research SQLite budget path")
     p.add_argument("--expected-date")
     p.add_argument("--checkpoint",help="private research checkpoint path")
     p.add_argument("--max-requests",type=int,default=1)

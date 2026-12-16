@@ -110,16 +110,32 @@ class Response(io.BytesIO):
     def __enter__(self): return self
     def __exit__(self,*args): self.close()
 
+
 def args(path,max_requests):
-    return SimpleNamespace(execute=True,quota_evidence="synthetic-fixture",
-        account_rpm=100,production_peak_rpm=10,reserve_rpm=10,shares_per_unit=1000,
+    path=Path(path)
+    evidence=path.parent/"evidence.json"
+    if not evidence.exists():
+        evidence.write_text(json.dumps({"reference":"synthetic-only","endpoint":"stock/intraday/trades",
+            "account_scope":"fixture","account_rpm":100,"production_peak_rpm":10,
+            "reserve_rpm":10,"total_research_requests":10,"shares_per_unit":1000,
+            "verified_at":"2026-12-15T00:00:00+00:00","expires_at":"2026-12-18T00:00:00+00:00"}))
+    return SimpleNamespace(execute=True,quota_evidence=str(evidence),budget_db=str(path.parent/"budget.sqlite"),
         max_requests=max_requests,max_seconds=120,expected_date="2026-12-16",
         symbol="2330",checkpoint=str(path))
 
 class ProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.clock=[datetime(2026,12,16,10,0,tzinfo=ZoneInfo("UTC")).timestamp()]
+        def advance(n): self.clock[0]+=n
+        self.clock_patch=patch.object(probe.time,"time",side_effect=lambda:self.clock[0])
+        self.sleep_patch=patch.object(probe.time,"sleep",side_effect=advance)
+        self.clock_patch.start()
+        self.sleep_patch.start()
+        self.addCleanup(self.clock_patch.stop)
+        self.addCleanup(self.sleep_patch.stop)
+
     def test_short_page_resume_and_totals(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"FUGLE_API_KEY":"synthetic"}), \
-             patch.object(probe.time,"sleep"), \
              patch.object(probe.urllib.request,"urlopen",side_effect=[Response([row()]),Response([])]) as http:
             p=Path(d)/"cursor.json"
             a=probe.run(args(p,1))
@@ -152,8 +168,12 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(http.call_count,1)
 
     def test_gate_before_network(self):
-        a=args("unused",1)
-        a.production_peak_rpm=95
-        with patch.object(probe.urllib.request,"urlopen") as http:
-            with self.assertRaises(ValueError): probe.run(a)
-            http.assert_not_called()
+        with tempfile.TemporaryDirectory() as d:
+            a=args(Path(d)/"cursor.json",1)
+            p=Path(a.quota_evidence)
+            e=json.loads(p.read_text())
+            e["production_peak_rpm"]=95
+            p.write_text(json.dumps(e))
+            with patch.object(probe.urllib.request,"urlopen") as http:
+                with self.assertRaises(ValueError): probe.run(a)
+                http.assert_not_called()
