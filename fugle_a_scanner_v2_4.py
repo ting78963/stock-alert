@@ -53,6 +53,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from array import array
 from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from pathlib import Path
@@ -107,6 +108,25 @@ CLOSE_HM = (13, 30)
 # Isolated candidate; never enabled in the formal entry point.
 LAYERED_A_ENABLED = os.environ.get("A_LAYERED_A_ENABLED", "") == "1"
 SURGE_VARIANT = "OLD_A_SNAPSHOT_DERIVED_SURGE_V1"
+
+
+class _F10MemoryPoints:
+    """Scanner-only SQLite preload; shared timestamp text and lossless doubles.
+
+    This type must stay out of the serialized history cache and the F10
+    writer. Preserve point order and the existing str()/float() conversions.
+    """
+    __slots__ = ("times", "volumes")
+
+    def __init__(self, points):
+        times = []
+        volumes = array("d")
+        append_time, append_volume = times.append, volumes.append
+        for timestamp, cumulative in points:
+            append_time(sys.intern(str(timestamp)))
+            append_volume(float(cumulative))
+        self.times = tuple(times)
+        self.volumes = volumes
 
 
 class AuditStop(RuntimeError):
@@ -1053,24 +1073,33 @@ class FugleAdapter:
 
             # Preserve OLD semantics exactly: each answer is the last running
             # cumulative volume whose historical timestamp is <= cutoff.
-            cutoffs = sorted({
-                str(tm)
-                for d in days
-                for tm, _running in d["pts"]
-            })
+            series = [d["pts"] for d in days]
+            compact = [isinstance(pts, _F10MemoryPoints) for pts in series]
+            cutoff_values = set()
+            for pts, packed in zip(series, compact):
+                if packed:
+                    cutoff_values.update(pts.times)
+                else:
+                    cutoff_values.update(str(tm) for tm, _running in pts)
+            cutoffs = sorted(cutoff_values)
             curve = {}
             positions = [0] * len(days)
             cumulatives = [0.0] * len(days)
 
             for curve_cutoff in cutoffs:
                 fractions = []
-                for i, d in enumerate(days):
-                    pts = d["pts"]
+                for i, pts in enumerate(series):
                     pos = positions[i]
                     cum = cumulatives[i]
-                    while pos < len(pts) and str(pts[pos][0]) <= curve_cutoff:
-                        cum = float(pts[pos][1])
-                        pos += 1
+                    if compact[i]:
+                        times, values = pts.times, pts.volumes
+                        while pos < len(times) and times[pos] <= curve_cutoff:
+                            cum = values[pos]
+                            pos += 1
+                    else:
+                        while pos < len(pts) and str(pts[pos][0]) <= curve_cutoff:
+                            cum = float(pts[pos][1])
+                            pos += 1
                     positions[i] = pos
                     cumulatives[i] = cum
                     fractions.append(cum / fulls[i])
@@ -1154,7 +1183,7 @@ class FugleAdapter:
                     if len(rows) != 10:
                         continue
                     days = [{"date": str(day), "full": float(full),
-                             "pts": [(str(tm), float(vol)) for tm, vol in json.loads(points)]}
+                             "pts": _F10MemoryPoints(json.loads(points))}
                             for day, full, points in reversed(rows)]
                     self._estvr5_cache[f"estvr5|{symbol}|{snapshot_date}"] = days
                     ready[symbol] = True
