@@ -37,6 +37,11 @@ Main bottleneck:
 
 from __future__ import annotations
 
+# Passive telemetry is disabled unless explicitly configured.
+from fugle_usage_observer_v1 import install_from_env as _install_fugle_usage
+_install_fugle_usage()
+
+
 import argparse
 import json
 import os
