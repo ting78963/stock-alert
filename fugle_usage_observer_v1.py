@@ -1,0 +1,153 @@
+"""Opt-in observation of urllib.Request audit events, not a rate limiter.
+
+No key, URL, symbol, header, body or response is persisted. Default OFF.
+Counts application-level outbound attempts (including urllib redirects),
+not packets nor other HTTP libraries/hosts. Provider-account verification,
+complete consumer inventory and clock checks remain separately required.
+"""
+import atexit
+import json
+import os
+import re
+import sys
+import threading
+import time
+import uuid
+from urllib.parse import urlsplit
+
+_CATEGORIES = {"intraday", "snapshot", "historical", "technical",
+               "corporate-actions", "ownership"}
+_MAX_FILE_BYTES = 4 * 1024 * 1024
+_MAX_SESSIONS = 16
+_STATE = None
+_INSTALL_LOCK = threading.Lock()
+
+
+def _category(url):
+    p = urlsplit(url)
+    if p.scheme != "https" or p.hostname != "api.fugle.tw":
+        return None
+    parts = p.path.split("/")
+    if len(parts) >= 6 and parts[1:4] == ["marketdata", "v1.0", "stock"]:
+        if parts[4] in _CATEGORIES:
+            return parts[4]
+    return "other"
+
+
+class _Observer:
+    def __init__(self, directory, source, max_bytes=_MAX_FILE_BYTES):
+        self.source = source
+        self.session = uuid.uuid4().hex
+        self.pid = os.getpid()
+        self.lock = threading.Lock()
+        self.sequence = self.lost = self.written = 0
+        self.max_bytes = max_bytes
+        self.stopped = False
+        self.confirmed = False
+        path = os.path.join(directory, "fugle-usage-" + self.session + ".jsonl")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND
+        self.fd = os.open(path, flags, 0o600)
+        try:
+            self._append("start", limit_bytes=max_bytes)
+        except Exception:
+            os.close(self.fd)
+            raise
+
+    def _append(self, kind, **fields):
+        row = {"kind": kind, "source": self.source, "session": self.session,
+               "at_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns(), **fields}
+        payload = (json.dumps(row, separators=(",", ":")) + "\n").encode("ascii")
+        if os.write(self.fd, payload) != len(payload):
+            raise OSError("short write")
+        self.written += len(payload)
+
+    def hook(self, event, args):
+        # No file I/O or locks for non-urllib events, incl. os.write audit.
+        if event == "stock_alert.fugle_usage.confirm":
+            self.confirmed = True
+            return
+        if event != "urllib.Request" or self.pid != os.getpid():
+            return
+        try:
+            category = _category(args[0])
+            if category is None:
+                return
+            with self.lock:
+                self.sequence += 1
+                if self.stopped:
+                    self.lost += 1
+                    return
+                # Reserve room for a single end marker.
+                if self.written + 1024 >= self.max_bytes:
+                    self.stopped = True
+                    self.lost += 1
+                    return
+                try:
+                    self._append("attempt", sequence=self.sequence,
+                                 category=category, lost=self.lost)
+                except Exception:
+                    self.lost += 1
+                    self.stopped = True
+        except Exception:
+            # Telemetry must never alter the urllib request path.
+            try:
+                with self.lock:
+                    self.lost += 1
+                    self.stopped = True
+            except Exception:
+                pass
+
+    def close(self):
+        if self.pid != os.getpid():
+            return
+        with self.lock:
+            if self.fd is None:
+                return
+            try:
+                self._append("end", attempts=self.sequence, lost=self.lost,
+                             stopped=self.stopped, confirmed=self.confirmed)
+            except Exception:
+                pass
+            finally:
+                try:
+                    os.close(self.fd)
+                except OSError:
+                    pass
+                self.fd = None
+                self.stopped = True
+
+
+def install_from_env():
+    """Install once per process only after explicit setting of all three flags."""
+    global _STATE
+    if os.environ.get("FUGLE_USAGE_OBSERVE") != "1":
+        return False
+    with _INSTALL_LOCK:
+        if _STATE is not None:
+            return _STATE.confirmed and not _STATE.stopped
+        source = os.environ.get("FUGLE_USAGE_SOURCE", "")
+        directory = os.environ.get("FUGLE_USAGE_DIR", "")
+        try:
+            if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", source)
+                    or not os.path.isabs(directory)
+                    or not os.path.isdir(directory)):
+                raise ValueError("explicit source and existing absolute directory required")
+            # A preflight cap, not an atomic global quota across machines.
+            if sum(name.startswith("fugle-usage-") and name.endswith(".jsonl")
+                   for name in os.listdir(directory)) >= _MAX_SESSIONS:
+                raise ValueError("capture session cap reached")
+            _STATE = _Observer(directory, source)
+            atexit.register(_STATE.close)
+            sys.addaudithook(_STATE.hook)
+            sys.audit("stock_alert.fugle_usage.confirm")
+            if not _STATE.confirmed:
+                _STATE.close()
+                raise RuntimeError("audit hook not installed")
+            return True
+        except Exception:
+            # Fixed diagnostic only; don't expose paths or exception text.
+            try:
+                print("[FUGLE USAGE] observer unavailable; evidence incomplete", file=sys.stderr)
+            except Exception:
+                pass
+            return False

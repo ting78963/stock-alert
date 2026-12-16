@@ -1,4 +1,9 @@
 from __future__ import annotations
+
+# Passive telemetry is disabled unless explicitly configured.
+from fugle_usage_observer_v1 import install_from_env as _install_fugle_usage
+_install_fugle_usage()
+
 import json,os,urllib.parse,urllib.request,urllib.error
 import pandas as pd
 BASE="https://api.fugle.tw/marketdata/v1.0/stock"; TIMEOUT=20
