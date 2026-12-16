@@ -35,7 +35,7 @@ def _category(url):
 
 
 class _Observer:
-    def __init__(self, directory, source, max_bytes=_MAX_FILE_BYTES):
+    def __init__(self, directory, source, max_bytes=_MAX_FILE_BYTES, until_ns=None):
         self.source = source
         self.session = uuid.uuid4().hex
         self.pid = os.getpid()
@@ -44,19 +44,25 @@ class _Observer:
         self.max_bytes = max_bytes
         self.stopped = False
         self.confirmed = False
-        path = os.path.join(directory, "fugle-usage-" + self.session + ".jsonl")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND
-        self.fd = os.open(path, flags, 0o600)
+        self.until_ns = until_ns
+        self.log_mode = directory is None
+        if self.log_mode:
+            self.fd = 1
+        else:
+            path = os.path.join(directory, "fugle-usage-" + self.session + ".jsonl")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND
+            self.fd = os.open(path, flags, 0o600)
         try:
-            self._append("start", limit_bytes=max_bytes)
+            self._append("start", limit_bytes=max_bytes, until_ns=until_ns)
         except Exception:
-            os.close(self.fd)
+            if not self.log_mode:
+                os.close(self.fd)
             raise
 
     def _append(self, kind, **fields):
         row = {"kind": kind, "source": self.source, "session": self.session,
                "at_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns(), **fields}
-        payload = (json.dumps(row, separators=(",", ":")) + "\n").encode("ascii")
+        payload = (("FUGLE_USAGE_V1 " if self.log_mode else "") + json.dumps(row, separators=(",", ":")) + "\n").encode("ascii")
         if os.write(self.fd, payload) != len(payload):
             raise OSError("short write")
         self.written += len(payload)
@@ -73,6 +79,11 @@ class _Observer:
             if category is None:
                 return
             with self.lock:
+                if self.fd is None:
+                    return
+                if self.until_ns is not None and time.time_ns() >= self.until_ns:
+                    self._finish_locked("expired")
+                    return
                 self.sequence += 1
                 if self.stopped:
                     self.lost += 1
@@ -97,24 +108,29 @@ class _Observer:
             except Exception:
                 pass
 
-    def close(self):
-        if self.pid != os.getpid():
+    def _finish_locked(self, reason):
+        if self.fd is None:
             return
-        with self.lock:
-            if self.fd is None:
-                return
-            try:
-                self._append("end", attempts=self.sequence, lost=self.lost,
-                             stopped=self.stopped, confirmed=self.confirmed)
-            except Exception:
-                pass
-            finally:
+        try:
+            self._append("end", attempts=self.sequence, lost=self.lost,
+                         stopped=self.stopped, confirmed=self.confirmed,
+                         reason=reason)
+        except Exception:
+            pass
+        finally:
+            if not self.log_mode:
                 try:
                     os.close(self.fd)
                 except OSError:
                     pass
-                self.fd = None
-                self.stopped = True
+            self.fd = None
+            self.stopped = True
+
+    def close(self):
+        if self.pid != os.getpid():
+            return
+        with self.lock:
+            self._finish_locked("process_exit")
 
 
 def install_from_env():
@@ -128,21 +144,34 @@ def install_from_env():
         source = os.environ.get("FUGLE_USAGE_SOURCE", "")
         directory = os.environ.get("FUGLE_USAGE_DIR", "")
         try:
-            if (not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", source)
-                    or not os.path.isabs(directory)
-                    or not os.path.isdir(directory)):
-                raise ValueError("explicit source and existing absolute directory required")
-            # A preflight cap, not an atomic global quota across machines.
-            if sum(name.startswith("fugle-usage-") and name.endswith(".jsonl")
-                   for name in os.listdir(directory)) >= _MAX_SESSIONS:
-                raise ValueError("capture session cap reached")
-            _STATE = _Observer(directory, source)
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", source):
+                raise ValueError("explicit source required")
+            mode = os.environ.get("FUGLE_USAGE_MODE", "file")
+            until_ns = None
+            if mode == "logs":
+                until_ns = int(os.environ["FUGLE_USAGE_UNTIL_EPOCH"]) * 1_000_000_000
+                now = time.time_ns()
+                if not now < until_ns <= now + 36 * 3600 * 1_000_000_000:
+                    raise ValueError("bounded future expiry required")
+                directory = None
+            elif mode == "file":
+                if not os.path.isabs(directory) or not os.path.isdir(directory):
+                    raise ValueError("existing absolute directory required")
+                # A preflight cap, not an atomic global quota across machines.
+                if sum(name.startswith("fugle-usage-") and name.endswith(".jsonl")
+                       for name in os.listdir(directory)) >= _MAX_SESSIONS:
+                    raise ValueError("capture session cap reached")
+            else:
+                raise ValueError("invalid capture mode")
+            _STATE = _Observer(directory, source, until_ns=until_ns)
             atexit.register(_STATE.close)
             sys.addaudithook(_STATE.hook)
             sys.audit("stock_alert.fugle_usage.confirm")
             if not _STATE.confirmed:
                 _STATE.close()
                 raise RuntimeError("audit hook not installed")
+            if _STATE.log_mode:
+                _STATE._append("ready", confirmed=True)
             return True
         except Exception:
             # Fixed diagnostic only; don't expose paths or exception text.
@@ -151,3 +180,4 @@ def install_from_env():
             except Exception:
                 pass
             return False
+

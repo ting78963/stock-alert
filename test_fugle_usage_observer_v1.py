@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -55,6 +56,37 @@ for u in ('https://api.fugle.tw/marketdata/v1.0/stock/intraday/trades/2330?key=S
             self.assertEqual([r["category"] for r in rows[1:6]],["intraday","intraday","snapshot","intraday","intraday"])
             self.assertEqual(rows[-1]["attempts"],5)
             self.assertEqual(rows[-1]["lost"],0)
+    def test_log_mode_expires_and_redacts(self):
+        env = dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
+                   FUGLE_USAGE_SOURCE="test-web",FUGLE_USAGE_UNTIL_EPOCH=str(int(time.time())+3600))
+        code = """
+import sys
+import fugle_usage_observer_v1 as m
+assert m.install_from_env()
+url='https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/2330?key=SECRET'
+sys.audit('urllib.Request',url,None,{'X-API-KEY':'VERYSECRET'},'GET')
+m._STATE.until_ns=0
+sys.audit('urllib.Request',url,None,{},'GET')
+sys.audit('urllib.Request',url,None,{},'GET')
+print('normal stdout still open')
+"""
+        r=subprocess.run([sys.executable,"-c",code],env=env,check=True,capture_output=True,text=True)
+        self.assertNotIn("SECRET",r.stdout)
+        self.assertNotIn("2330",r.stdout)
+        self.assertIn("normal stdout still open",r.stdout)
+        rows=[json.loads(x.split(" ",1)[1]) for x in r.stdout.splitlines() if x.startswith("FUGLE_USAGE_V1 ")]
+        self.assertEqual([x["kind"] for x in rows],["start","ready","attempt","end"])
+        self.assertEqual(rows[-1]["reason"],"expired")
+        self.assertEqual(rows[-1]["attempts"],1)
+        self.assertEqual(rows[-1]["lost"],0)
+
+    def test_log_mode_requires_bounded_expiry(self):
+        env=dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
+                 FUGLE_USAGE_SOURCE="test-web",FUGLE_USAGE_UNTIL_EPOCH="0")
+        r=subprocess.run([sys.executable,"-c","import fugle_usage_observer_v1 as m; assert not m.install_from_env()"],
+                         env=env,check=True,capture_output=True,text=True)
+        self.assertNotIn("FUGLE_USAGE_V1",r.stdout)
+
     def test_bounded_fail_open(self):
         with tempfile.TemporaryDirectory() as d:
             o=observer._Observer(d,"test",max_bytes=1024)
@@ -78,3 +110,4 @@ for u in ('https://api.fugle.tw/marketdata/v1.0/stock/intraday/trades/2330?key=S
         self.assertEqual(observer._category("https://api.fugle.tw/unknown"),"other")
         self.assertIsNone(observer._category("https://api.line.me/"))
 if __name__=="__main__": unittest.main()
+
