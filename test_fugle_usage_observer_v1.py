@@ -97,6 +97,33 @@ m.mark_requests_uncertain()
         self.assertEqual(rows[-1]["attempts"],2)
         self.assertEqual(rows[-1]["lost"],1)
 
+    @unittest.skipUnless(hasattr(os,"fork"),"requires POSIX fork")
+    def test_preloaded_parent_fork_child_has_own_session(self):
+        env=dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
+                 FUGLE_USAGE_SOURCE="test-fork",FUGLE_USAGE_UNTIL_EPOCH=str(int(time.time())+3600))
+        code = """
+import os
+import fugle_usage_observer_v1 as m
+assert m.install_from_env()
+parent=m._STATE.session
+pid=os.fork()
+if pid==0:
+    assert m._STATE.session != parent
+    m.record_requests_call('https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/2330')
+    m._STATE.close()
+    os._exit(0)
+_, status=os.waitpid(pid,0)
+assert status==0
+"""
+        r=subprocess.run([sys.executable,"-c",code],env=env,check=True,capture_output=True,text=True)
+        rows=[json.loads(x.split(" ",1)[1]) for x in r.stdout.splitlines() if x.startswith("FUGLE_USAGE_V1 ")]
+        ready=[x for x in rows if x["kind"]=="ready"]
+        attempts=[x for x in rows if x["kind"]=="attempt"]
+        self.assertEqual(len(ready),2)
+        self.assertEqual(len({x["session"] for x in ready}),2)
+        self.assertEqual(len(attempts),1)
+        self.assertEqual(attempts[0]["session"],ready[1]["session"])
+
     def test_log_mode_requires_bounded_expiry(self):
         env=dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
                  FUGLE_USAGE_SOURCE="test-web",FUGLE_USAGE_UNTIL_EPOCH="0")

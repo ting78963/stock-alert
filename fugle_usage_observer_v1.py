@@ -20,6 +20,7 @@ _CATEGORIES = {"intraday", "snapshot", "historical", "technical",
 _MAX_FILE_BYTES = 4 * 1024 * 1024
 _MAX_SESSIONS = 16
 _STATE = None
+_FORK_REGISTERED = False
 _INSTALL_LOCK = threading.Lock()
 
 
@@ -136,7 +137,7 @@ class _Observer:
 
 def install_from_env():
     """Install once per process only after explicit setting of all three flags."""
-    global _STATE
+    global _STATE, _FORK_REGISTERED
     if os.environ.get("FUGLE_USAGE_OBSERVE") != "1":
         return False
     with _INSTALL_LOCK:
@@ -173,6 +174,9 @@ def install_from_env():
                 raise RuntimeError("audit hook not installed")
             if _STATE.log_mode:
                 _STATE._append("ready", confirmed=True)
+            if hasattr(os, "register_at_fork") and not _FORK_REGISTERED:
+                os.register_at_fork(after_in_child=_reinstall_after_fork)
+                _FORK_REGISTERED = True
             return True
         except Exception:
             # Fixed diagnostic only; don't expose paths or exception text.
@@ -201,3 +205,24 @@ def mark_requests_uncertain():
                     o._append("coverage_warning", lost=o.lost, reason="requests_dispatch_uncertain")
     except Exception:
         pass
+
+
+def _reinstall_after_fork():
+    """A preloaded Gunicorn master can fork without importing modules again.
+
+    Never acquire an inherited lock. The old hook ignores this child by PID;
+    the fresh child has its own sequence, lock and session identifier.
+    """
+    global _STATE, _INSTALL_LOCK
+    old = _STATE
+    _STATE = None
+    _INSTALL_LOCK = threading.Lock()
+    try:
+        if old is not None and old.fd is not None and not old.log_mode:
+            os.close(old.fd)
+        install_from_env()
+    except Exception:
+        try:
+            print("[FUGLE USAGE] child observer unavailable; evidence incomplete", file=sys.stderr)
+        except Exception:
+            pass
