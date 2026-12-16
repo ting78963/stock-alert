@@ -19,60 +19,8 @@ jobs:
         run: python -m py_compile fugle_a_scanner_v2_4.py vcp_a.py vcp_scan_once_adapter.py
       - name: Execute real scanner self-test
         run: python fugle_a_scanner_v2_4.py --self-test
-      - name: Verify failed bridge then retry then dedupe with real methods
-        run: |
-          python - <<'PY'
-          from datetime import datetime, timedelta
-          from zoneinfo import ZoneInfo
-          from unittest.mock import patch
-          import fugle_a_scanner_v2_4 as a
-          from vcp_scan_once_adapter import VcpScanOnceRuntime
-
-          now = datetime(2026,10,23,9,30,tzinfo=ZoneInfo("Asia/Taipei"))
-          runtime = VcpScanOnceRuntime(lambda: now)
-          day, symbol = now.date().isoformat(), '3714'
-          # Real pinned analyzer: three progressively narrower price ranges.
-          prices = [90,110]*10 + [96,104]*10 + [99,100]*10
-          bars = [a.DailyBar((now.date()-timedelta(days=60-i)).isoformat(),p,300.0) for i,p in enumerate(prices)]
-          meta = {'market':'TSE','securityType':'01','industry':'26'}
-          scanner = a.Scanner.__new__(a.Scanner)
-          scanner.state = {'discovered':{}}
-          scanner.layered_a_enabled=False
-          calls = []
-          def bridge(payload):
-              calls.append(payload)
-              if len(calls)==1:
-                  raise RuntimeError('simulated bridge failure')
-          scanner.bridge_send = bridge
-          def evaluate(price,volume=500):
-              row={'stock_id':symbol,'name':'TEST','date':day,'close':price,'change_rate':price-100,'total_volume':volume}
-              return runtime.evaluate(row,bars,meta,volume/300,4)['proposals']
-          with patch.object(a,'save_json_atomic'), patch.object(a,'append_event'):
-              assert not evaluate(103,419), 'volume below 1.4x accepted'
-              first=evaluate(103)
-              assert first, 'valid breakout below 800 lots lost'
-              first[0]['vcp']={'volume_zhang':500,'pivot':100,'price':103}
-              assert scanner.handoff_hit(first[0],day) is False and not calls
-              first=evaluate(103,800)
-              assert first
-              first[0]['vcp']={'volume_zhang':800,'pivot':100,'price':103}
-              try:
-                  scanner.handoff_hit(first[0],day)
-                  raise AssertionError('first bridge call should fail')
-              except RuntimeError as e:
-                  assert 'simulated bridge failure' in str(e)
-              assert symbol not in scanner.state.get('vcp_handed',{}).get(day,{}), 'failure incorrectly deduped'
-              assert not evaluate(99), 'invalid pullback proposed'
-              second=evaluate(103,800)
-              second[0]['vcp']={'volume_zhang':800,'pivot':100,'price':103}
-              assert second and scanner.handoff_hit(second[0],day) is True, 'retry not delivered'
-              assert symbol in scanner.state.get('vcp_handed',{}).get(day,{}), 'VCP success not deduped'
-              third=evaluate(103,801)
-              third[0]['vcp']={'volume_zhang':801,'pivot':100,'price':103}
-              assert third and scanner.handoff_hit(third[0],day) is False, 'duplicate delivered'
-          assert len(calls)==2, f'expected failure+success only, got {len(calls)}'
-          print('PASS: real sub-800 breakout withheld -> 800 lots -> failure -> pullback blocked -> valid retry -> dedupe')
-          PY
+      - name: Verify current VCP trigger, handoff retry and dedupe
+        run: python -m unittest discover -s tests -p test_vcp_isolated_handoff_contract.py -v
 
       - name: Verify independent VCP and SURGE order (new contract)
         run: python -m unittest discover -s tests -p test_vcp_independent_handoff.py -v
