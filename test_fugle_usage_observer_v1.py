@@ -80,6 +80,23 @@ print('normal stdout still open')
         self.assertEqual(rows[-1]["attempts"],1)
         self.assertEqual(rows[-1]["lost"],0)
 
+    def test_requests_explicit_count_and_uncertainty(self):
+        env=dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
+                 FUGLE_USAGE_SOURCE="test-proxy",FUGLE_USAGE_UNTIL_EPOCH=str(int(time.time())+3600))
+        code = """
+import fugle_usage_observer_v1 as m
+assert m.install_from_env()
+m.record_requests_call('https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/2330')
+m.record_requests_call('https://api.fugle.tw/marketdata/v1.0/stock/intraday/quote/2330')
+m.mark_requests_uncertain()
+"""
+        r=subprocess.run([sys.executable,"-c",code],env=env,check=True,capture_output=True,text=True)
+        rows=[json.loads(x.split(" ",1)[1]) for x in r.stdout.splitlines() if x.startswith("FUGLE_USAGE_V1 ")]
+        self.assertEqual([x["kind"] for x in rows],["start","ready","attempt","attempt","coverage_warning","end"])
+        self.assertEqual(rows[2]["transport"],"requests")
+        self.assertEqual(rows[-1]["attempts"],2)
+        self.assertEqual(rows[-1]["lost"],1)
+
     def test_log_mode_requires_bounded_expiry(self):
         env=dict(os.environ,FUGLE_USAGE_OBSERVE="1",FUGLE_USAGE_MODE="logs",
                  FUGLE_USAGE_SOURCE="test-web",FUGLE_USAGE_UNTIL_EPOCH="0")

@@ -72,7 +72,7 @@ class _Observer:
         if event == "stock_alert.fugle_usage.confirm":
             self.confirmed = True
             return
-        if event != "urllib.Request" or self.pid != os.getpid():
+        if event not in ("urllib.Request", "stock_alert.fugle_usage.requests_call") or self.pid != os.getpid():
             return
         try:
             category = _category(args[0])
@@ -95,7 +95,8 @@ class _Observer:
                     return
                 try:
                     self._append("attempt", sequence=self.sequence,
-                                 category=category, lost=self.lost)
+                                 category=category, lost=self.lost,
+                                 transport="urllib" if event == "urllib.Request" else "requests")
                 except Exception:
                     self.lost += 1
                     self.stopped = True
@@ -181,3 +182,22 @@ def install_from_env():
                 pass
             return False
 
+
+
+def record_requests_call(url):
+    """Record a known requests.get call before dispatch; no HTTP action."""
+    if _STATE is not None:
+        _STATE.hook("stock_alert.fugle_usage.requests_call", (url,))
+
+
+def mark_requests_uncertain():
+    """A redirect or transport exception can hide extra sends; invalidate evidence."""
+    try:
+        o = _STATE
+        if o is not None and o.pid == os.getpid():
+            with o.lock:
+                if o.fd is not None and not o.stopped:
+                    o.lost += 1
+                    o._append("coverage_warning", lost=o.lost, reason="requests_dispatch_uncertain")
+    except Exception:
+        pass

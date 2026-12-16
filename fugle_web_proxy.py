@@ -3,6 +3,9 @@
 Keeps FUGLE_API_KEY on Render. No trading, LINE, B-state, or signal mutations.
 """
 from __future__ import annotations
+from fugle_usage_observer_v1 import (install_from_env as _install_fugle_usage,
+                                    record_requests_call, mark_requests_uncertain)
+_install_fugle_usage()
 import os, requests, time, threading
 from datetime import datetime, timedelta
 from flask import Blueprint, jsonify, request
@@ -59,7 +62,15 @@ def _get(path,params=None):
     # bounded exponential backoff; all other HTTP failures keep old semantics.
     waits=(1.0,2.0,4.0)
     for attempt in range(len(waits)+1):
-        r=requests.get(BASE+path,params=params or {},headers=_headers(),timeout=20)
+        headers=_headers()
+        record_requests_call(BASE+path)
+        try:
+            r=requests.get(BASE+path,params=params or {},headers=headers,timeout=20)
+        except requests.RequestException:
+            mark_requests_uncertain()
+            raise
+        if getattr(r,"history",None):
+            mark_requests_uncertain()
         if r.status_code!=429:
             r.raise_for_status()
             return r.json()
@@ -195,3 +206,4 @@ def kbar(symbol):
                          "Trading_Volume":float(r["volume"])})
         except Exception:continue
     return jsonify(ok=True,symbol=sid,date=date,data=rows)
+
