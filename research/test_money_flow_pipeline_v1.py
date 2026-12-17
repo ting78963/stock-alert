@@ -76,18 +76,18 @@ class PipelineTests(unittest.TestCase):
             owner="w",now=T,offset=1,trades=[],done=True),1)
         self.assertEqual(read_view(self.path,"jobs",DAY)[0]["state"],"done")
 
-    def test_paper_no_future_and_net(self):
-        self.event()
-        args=dict(event_id="b",decided=T,quote_at=T,known_at=T,reason="offline test")
-        with self.assertRaises(ValueError):
-            self.pipe.decide(decision_id="bad",action="BUY",price=100,quantity=10,
-                             **{**args,"known_at":"2026-12-17T10:01:00+08:00"})
-        self.pipe.decide(decision_id="entry",action="BUY",price=100,quantity=10,fee="2",**args)
-        self.pipe.decide(decision_id="entry:exit:1",action="SELL",price=110,quantity=10,fee="3",
-            **{**args,"decided":"2026-12-17T10:01:00+08:00"})
-        self.assertEqual(self.pipe.db.execute("SELECT net FROM paper_closes").fetchone()[0],"95")
-        with self.assertRaises(Exception):
-            self.pipe.decide(decision_id="entry:exit:2",action="SELL",price=110,quantity=10,fee="3",**args)
+    def test_minute_asof_and_missing(self):
+        self.event();self.pipe.enqueue(self.archive);self.pipe.claim(T,"w",60)
+        t=datetime.fromisoformat(T)
+        minute=t-timedelta(minutes=1)
+        proof=Coverage("2330",minute,t,0,0,"synthetic-independent")
+        ingest_batch(self.pipe,self.store,day=DAY,symbol="2330",owner="w",now=T,
+                     offset=0,trades=[],proofs=[proof],done=True)
+        row=self.pipe.db.execute("SELECT payload FROM flow_trends").fetchone()
+        result=json.loads(row[0])
+        self.assertEqual(result["state"],"warming")
+        self.assertIsNone(result["intensity"])
+        self.assertFalse(result["trend_complete"])
 
     def test_eod_does_not_enqueue(self):
         self.event("F15","eod",None,"eod")

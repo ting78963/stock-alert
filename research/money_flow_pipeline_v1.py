@@ -1,6 +1,5 @@
 """Offline research handoff, FIFO checkpoints and paper ledger. No network or orders."""
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
 import json
 import re
 import sqlite3
@@ -15,15 +14,6 @@ def instant(value):
     return datetime.fromisoformat(stamp(value))
 
 
-def money(value, *, positive=False):
-    try:
-        n = Decimal(str(value))
-    except InvalidOperation as exc:
-        raise ValueError("invalid decimal") from exc
-    if not n.is_finite() or n < 0 or (positive and n == 0):
-        raise ValueError("invalid nonnegative amount")
-    return n
-
 
 class Pipeline:
     """Same SQLite file as Archive; one intent per stock/day, FIFO by arrival."""
@@ -31,18 +21,13 @@ class Pipeline:
         self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
+          CREATE TABLE IF NOT EXISTS flow_trends (
+            symbol TEXT, minute TEXT, cutoff TEXT, payload TEXT NOT NULL,
+            PRIMARY KEY(symbol,minute,cutoff));
           CREATE TABLE IF NOT EXISTS flow_jobs (
             day TEXT, symbol TEXT, event_id TEXT NOT NULL, available TEXT NOT NULL,
             state TEXT NOT NULL, lease_until TEXT, owner TEXT, cursor TEXT,
             PRIMARY KEY(day,symbol));
-          CREATE TABLE IF NOT EXISTS paper_decisions (
-            id TEXT PRIMARY KEY, event_id TEXT NOT NULL, decided TEXT NOT NULL,
-            quote_at TEXT NOT NULL, known_at TEXT NOT NULL, action TEXT NOT NULL,
-            price TEXT, quantity INTEGER NOT NULL, fee TEXT NOT NULL, reason TEXT NOT NULL,
-            snapshot TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS paper_closes (
-            entry_id TEXT PRIMARY KEY, exit_id TEXT UNIQUE NOT NULL,
-            net TEXT NOT NULL, cost TEXT NOT NULL);
         """)
 
     def close(self):
@@ -96,47 +81,11 @@ class Pipeline:
         if cur.rowcount != 1:
             raise ValueError("not unknown")
 
-    def decide(self, *, decision_id, event_id, decided, quote_at, known_at,
-               action, price=None, quantity=0, fee="0", reason):
-        d,q,k=map(stamp,(decided,quote_at,known_at))
-        if action not in {"BUY","SELL","SKIP"} or not reason or not decision_id:
-            raise ValueError("invalid decision")
-        if not q<=k<=d:
-            raise ValueError("future or unavailable quote")
-        if type(quantity) is not int or (action!="SKIP" and quantity<=0) or (action=="SKIP" and quantity!=0):
-            raise ValueError("invalid quantity")
-        p=None if action=="SKIP" else str(money(price,positive=True))
-        cost=str(money(fee))
-        self.db.execute("BEGIN IMMEDIATE")
-        try:
-            event=self.db.execute("SELECT * FROM events WHERE event_id=? AND kind='signal' AND signal_at<=? AND received_at<=?",(event_id,d,d)).fetchone()
-            if not event or (event["published_at"] and event["published_at"]>d):
-                raise ValueError("signal not available at decision")
-            if action=="SELL":
-                buy=self.db.execute("SELECT * FROM paper_decisions WHERE id=? AND action='BUY'",(decision_id.split(":exit:",1)[0],)).fetchone()
-                if not buy or buy["event_id"]!=event_id or buy["quantity"]!=quantity or buy["decided"]>d:
-                    raise ValueError("sell must reference matching prior full position")
-            snapshot=canonical({"source":event["source"],"symbol":event["symbol"],"digest":event["digest"],
-                                "received_at":event["received_at"],"context":json.loads(event["context_json"]) if event["context_json"] else None})
-            self.db.execute("INSERT INTO paper_decisions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                            (decision_id,event_id,d,q,k,action,p,quantity,cost,reason,snapshot))
-            if action=="SELL":
-                entry_id=decision_id.split(":exit:",1)[0]
-                if entry_id==decision_id:
-                    raise ValueError("exit identifier must reference entry")
-                total_cost=Decimal(buy["fee"])+Decimal(cost)
-                net=(Decimal(p)-Decimal(buy["price"]))*quantity-total_cost
-                self.db.execute("INSERT INTO paper_closes VALUES (?,?,?,?)",(entry_id,decision_id,str(net),str(total_cost)))
-            self.db.commit()
-        except BaseException:
-            self.db.rollback()
-            raise
-
 
 def read_view(path, route, day, symbol=None, limit=50):
     """Read-only, bounded data interface. Caller must enforce private auth."""
     from pathlib import Path
-    if route not in {"signals","jobs","paper"}:
+    if route not in {"signals","jobs","paper","minutes"}:
         raise ValueError("unknown route")
     from datetime import date
     if date.fromisoformat(day).isoformat()!=day or type(limit) is not int or not 1<=limit<=100:
@@ -152,6 +101,19 @@ def read_view(path, route, day, symbol=None, limit=50):
             if symbol:
                 sql+=" AND symbol=?"; args.append(symbol)
             rows=db.execute(sql+" ORDER BY received_at,event_id LIMIT ?",args+[limit])
+        elif route=="minutes":
+            if not symbol:
+                raise ValueError("symbol required")
+            from datetime import date, time, timedelta
+            start=datetime.combine(date.fromisoformat(day),time.min,TPE)
+            end=start+timedelta(days=1)
+            sql="""SELECT minute,cutoff,payload FROM flow_trends t
+                WHERE symbol=? AND minute>=? AND minute<? AND cutoff<=?
+                AND cutoff=(SELECT MAX(n.cutoff) FROM flow_trends n
+                  WHERE n.symbol=t.symbol AND n.minute=t.minute AND n.cutoff<=?)
+                ORDER BY minute LIMIT ?"""
+            now=stamp(datetime.now(timezone.utc))
+            rows=db.execute(sql,(symbol,stamp(start),stamp(end),now,now,limit))
         elif route=="jobs":
             sql="SELECT day,symbol,event_id,available,state,cursor FROM flow_jobs WHERE day=?"
             args=[day]
@@ -159,11 +121,14 @@ def read_view(path, route, day, symbol=None, limit=50):
                 sql+=" AND symbol=?";args.append(symbol)
             rows=db.execute(sql+" ORDER BY available,symbol LIMIT ?",args+[limit])
         else:
-            sql="SELECT p.id,p.event_id,p.decided,p.action,p.price,p.quantity,p.fee,p.reason,c.net FROM paper_decisions p JOIN events e ON e.event_id=p.event_id LEFT JOIN paper_closes c ON c.exit_id=p.id WHERE e.trade_day=?"
+            sql="""SELECT p.id,p.account,p.at,p.symbol,p.action,p.shares,
+                p.intent,r.status,r.detail FROM paper_decisions p
+                LEFT JOIN paper_results r ON r.account=p.account AND r.id=p.id
+                WHERE substr(datetime(p.at,'+8 hours'),1,10)=?"""
             args=[day]
             if symbol:
-                sql+=" AND e.symbol=?";args.append(symbol)
-            rows=db.execute(sql+" ORDER BY p.decided,p.id LIMIT ?",args+[limit])
+                sql+=" AND p.symbol=?";args.append(symbol)
+            rows=db.execute(sql+" ORDER BY p.at,p.id LIMIT ?",args+[limit])
         return [dict(r) for r in rows]
     finally:
         db.close()
@@ -174,6 +139,7 @@ def ingest_batch(pipeline, store, *, day, symbol, owner, now, offset, trades, pr
     The caller supplies a stable ordered source and actual observation times.
     Replayed rows are idempotent; no provider is contacted here.
     """
+    now=instant(now)
     if type(offset) is not int or offset < 0:
         raise ValueError("invalid FIFO offset")
     row=pipeline.db.execute("SELECT cursor,state,owner,lease_until FROM flow_jobs WHERE day=? AND symbol=?",(day,symbol)).fetchone()
@@ -193,6 +159,19 @@ def ingest_batch(pipeline, store, *, day, symbol, owner, now, offset, trades, pr
             raise ValueError("proof outside available stock/day")
         store.cover(proof)
         store.checkpoint(symbol,proof.minute,now)
+        # Recompute only the adjacent 10-minute window at the actual cutoff.
+        # This is a new observation, never a rewrite of earlier cutoffs.
+        from money_flow_v1 import Trend, totals, MINUTE
+        trend=Trend()
+        for i in range(9,-1,-1):
+            minute=proof.minute-i*MINUTE
+            snap=store.snapshot(symbol,minute,now)
+            last=trend.push(minute,totals(snap) if snap["status"]=="complete" else None,as_of=now)
+        # The last push contains the current state; retain only window metrics.
+        result={k:(str(v) if v is not None and k in {"interval_net","intensity"} else v)
+                for k,v in last.items() if k!="cumulative_net" and k!="cumulative_complete"}
+        pipeline.db.execute("INSERT OR REPLACE INTO flow_trends VALUES (?,?,?,?)",
+             (symbol,stamp(proof.minute),stamp(now),canonical(result)))
     pipeline.checkpoint(day,symbol,owner,now,{"offset":offset+count},done=done)
     return offset+count
 
@@ -214,7 +193,7 @@ def make_read_app(path, *, bearer):
         if environ.get("REQUEST_METHOD")!="GET":
             return reply("405 Method Not Allowed",{"error":"method"})
         route=environ.get("PATH_INFO","").lstrip("/")
-        if route not in {"signals","jobs","paper"}:
+        if route not in {"signals","jobs","paper","minutes"}:
             return reply("404 Not Found",{"error":"route"})
         try:
             q=parse_qs(environ.get("QUERY_STRING",""),strict_parsing=True,max_num_fields=3)
