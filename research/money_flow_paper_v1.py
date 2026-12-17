@@ -12,16 +12,9 @@ def _positive_int(value, allow_zero=False):
         raise ValueError("invalid integer amount")
     return value
 
-class PaperLedger:
-    def __init__(self, archive, market, *, account, capital_cents, mode):
-        if not account or mode not in {"live_paper","offline_replay"}:
-            raise ValueError("account and explicit simulation mode required")
-        _positive_int(capital_cents)
-        self.db=archive.db
-        self.market=market
-        self.account=account
-        self.mode=mode
-        self.db.executescript("""
+def ensure_paper_schema(db):
+    """Initialize the ledger without opening a hypothetical account."""
+    db.executescript("""
           CREATE TABLE IF NOT EXISTS paper_accounts (
             account TEXT PRIMARY KEY, capital_cents INTEGER NOT NULL, mode TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS paper_decisions (
@@ -32,6 +25,18 @@ class PaperLedger:
             account TEXT NOT NULL, id TEXT NOT NULL, at TEXT NOT NULL,
             status TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY(account,id));
         """)
+
+
+class PaperLedger:
+    def __init__(self, archive, market, *, account, capital_cents, mode):
+        if not account or mode not in {"live_paper","offline_replay"}:
+            raise ValueError("account and explicit simulation mode required")
+        _positive_int(capital_cents)
+        self.db=archive.db
+        self.market=market
+        self.account=account
+        self.mode=mode
+        ensure_paper_schema(self.db)
         self.db.execute("INSERT OR IGNORE INTO paper_accounts VALUES (?,?,?)",(account,capital_cents,mode))
         row=self.db.execute("SELECT capital_cents,mode FROM paper_accounts WHERE account=?",(account,)).fetchone()
         if tuple(row)!=(capital_cents,mode):
@@ -209,3 +214,4 @@ class PaperLedger:
             self.db.commit();return {"status":status,**detail}
         except BaseException:
             self.db.rollback();raise
+
