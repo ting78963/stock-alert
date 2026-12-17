@@ -56,7 +56,7 @@ class PaperLedger:
             raise ValueError("cannot backdate ledger")
 
     def decide(self, *, decision_id, signal_id, symbol, action, shares, reason,
-               strategy_version, minutes, as_of=None):
+               strategy_version, minutes, as_of=None, round_id=None):
         if not all(isinstance(x,str) and x.strip() for x in
                    (decision_id,signal_id,symbol,reason,strategy_version)):
             raise ValueError("missing decision identity or reason")
@@ -70,9 +70,10 @@ class PaperLedger:
         minute_keys=sorted(stamp(m) for m in minutes)
         if len(set(minute_keys))!=len(minute_keys):
             raise ValueError("duplicate minute")
-        intent=canonical(dict(signal_id=signal_id,symbol=symbol,action=action,
-                              shares=shares,reason=reason,strategy_version=strategy_version,
-                              minutes=minute_keys))
+        base_intent=dict(signal_id=signal_id,symbol=symbol,action=action,
+                         shares=shares,reason=reason,strategy_version=strategy_version,minutes=minute_keys)
+        if round_id is not None:base_intent["round_id"]=round_id
+        intent=canonical(base_intent)
         now=self._now(as_of)
         self.db.execute("BEGIN IMMEDIATE")
         try:
@@ -82,8 +83,12 @@ class PaperLedger:
                 if old[0]!=intent:raise ValueError("immutable decision conflict")
                 self.db.commit();return False
             self._chronology(now)
+            evidence_cutoff=now
+            if round_id is not None:
+                from money_flow_dot_round_v1 import verify_paper_choice
+                evidence_cutoff=verify_paper_choice(self.db,round_id=round_id,account=self.account,mode=self.mode,now=now,signal_id=signal_id,symbol=symbol,action=action,shares=shares,reason=reason,strategy_version=strategy_version,minute_keys=minute_keys)
             signal=self.db.execute("SELECT * FROM events WHERE event_id=? AND kind='signal' AND symbol=? AND signal_at<=? AND received_at<=?",
-                                   (signal_id,symbol,now,now)).fetchone()
+                                   (signal_id,symbol,evidence_cutoff,evidence_cutoff)).fetchone()
             if not signal:
                 raise ValueError("signal not available at cutoff")
             if action!="SKIP":
@@ -91,7 +96,7 @@ class PaperLedger:
                     WHERE account=? AND action!='SKIP' AND NOT EXISTS
                     (SELECT 1 FROM paper_results r WHERE r.account=d.account AND r.id=d.id) LIMIT 1""",(self.account,)).fetchone()
                 if pending:raise ValueError("resolve previous paper action first")
-            cutoff=datetime.fromisoformat(now)
+            cutoff=datetime.fromisoformat(evidence_cutoff)
             evidence=[]
             for m in minute_keys:
                 minute=datetime.fromisoformat(m)
@@ -105,9 +110,11 @@ class PaperLedger:
                     "coverage":None if proof is None else {"observed_at":stamp(proof.observed_at),
                        "source":proof.source,"expected_count":proof.expected_count,"expected_shares":proof.expected_shares}})
             payload=canonical(dict(signal_id=signal_id,signal_digest=signal["digest"],
-                                   cutoff=now,minutes=evidence))
+                                   cutoff=evidence_cutoff,minutes=evidence))
             self.db.execute("INSERT INTO paper_decisions VALUES (?,?,?,?,?,?,?,?)",
                             (self.account,decision_id,now,symbol,action,shares,intent,payload))
+            if round_id is not None:
+                self.db.execute("INSERT INTO dot_paper_links VALUES (?,?,?,?)",(self.account,round_id,symbol,decision_id))
             self.db.commit();return True
         except BaseException:
             self.db.rollback();raise
