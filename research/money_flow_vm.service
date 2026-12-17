@@ -1,0 +1,25 @@
+[Unit]
+Description=Independent money-flow research API
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=money-flow
+Group=money-flow
+WorkingDirectory=/opt/money-flow/research
+EnvironmentFile=/etc/money-flow/service.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/money-flow/.venv/bin/gunicorn --bind 127.0.0.1:8080 --workers 1 --threads 2 --timeout 30 money_flow_vm_v1:app_from_env()
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/money-flow
+
+[Install]
+WantedBy=multi-user.target
