@@ -64,6 +64,17 @@ class PaperTests(unittest.TestCase):
     def test_expired(self):
         self.decide()
         self.assertEqual(self.sim(as_of=self.t+timedelta(days=1))["status"],"EXPIRED")
+    def test_realized_fifo_net_costs(self):
+        self.decide()
+        self.trade("buy",self.t+timedelta(seconds=1),price="10")
+        self.sim()
+        t=self.t+timedelta(seconds=11)
+        self.decide(decision_id="sell",action="SELL",as_of=t)
+        self.trade("sell",t+timedelta(seconds=1),price="11")
+        self.p.simulate("sell",cost_cents=10,cost_model_version="assumed-v1",as_of=t+timedelta(seconds=2))
+        self.assertEqual(self.p.performance(),{"realized_net_cents":9980,"simulated_fills":2,
+                                              "open_shares":{},"unrealized_pnl":None})
+
     def test_mode_separation(self):
         live=PaperLedger(self.a,self.s,account="live",capital_cents=1000,mode="live_paper")
         with self.assertRaises(ValueError):live.decide(decision_id="x",signal_id="B:1",symbol="2330",action="SKIP",shares=0,reason="test",strategy_version="v1",minutes=[self.m],as_of=self.t)

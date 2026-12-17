@@ -120,6 +120,43 @@ class PaperLedger:
             positions[r["symbol"]]=positions.get(r["symbol"],0)+r["share_delta"]
         return {"cash_cents":cash,"positions":{k:v for k,v in positions.items() if v}}
 
+
+    def performance(self):
+        """Realized FIFO P&L in cents, including recorded costs. No future marks."""
+        from fractions import Fraction
+        from collections import deque
+        lots={}
+        realized=Fraction(0)
+        fills=0
+        for row in self.db.execute("""SELECT d.symbol,d.action,r.detail FROM paper_results r
+            JOIN paper_decisions d ON d.account=r.account AND d.id=r.id
+            WHERE r.account=? AND r.status='SIMULATED_FILL' ORDER BY r.at,r.id""",(self.account,)):
+            symbol,action,raw=row
+            d=json.loads(raw)
+            qty=d["shares"]
+            cost=d["cost_cents"]
+            price=d["price_cents"]
+            queue=lots.setdefault(symbol,deque())
+            if action=="BUY":
+                queue.append([qty,Fraction(price*qty+cost,qty)])
+            else:
+                if sum(x[0] for x in queue)<qty:
+                    raise ValueError("inconsistent paper position")
+                basis=Fraction(0)
+                remaining=qty
+                while remaining:
+                    lot=queue[0]
+                    n=min(remaining,lot[0])
+                    basis+=n*lot[1]
+                    lot[0]-=n
+                    remaining-=n
+                    if not lot[0]:queue.popleft()
+                realized+=price*qty-cost-basis
+            fills+=1
+        return {"realized_net_cents":round(realized),"simulated_fills":fills,
+                "open_shares":{s:sum(x[0] for x in q) for s,q in lots.items() if q},
+                "unrealized_pnl":None}
+
     def simulate(self, decision_id, *, cost_cents, cost_model_version, as_of=None):
         """Earliest observed original trade after decision, never the signal price.
         Conservative one-print liquidity/cash constraints; not actual fill proof.
