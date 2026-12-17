@@ -12,6 +12,7 @@ from money_flow_v1 import CUTS, Trend, totals, MINUTE
 # Candidate thresholds, not validated trading rules. Small excludes 100k;
 # large includes 1m. Both are exact existing bin boundaries.
 GROUP_VERSION="candidate-amount-v1"
+NORMALIZATION="all-size-gross-v1"
 GROUPS={"large":tuple(range(10,16)), "small":(0,)}
 assert CUTS[0]==100000 and CUTS[9]==1000000
 
@@ -74,8 +75,14 @@ def save_group_chart(db,store,symbol,minute,cutoff):
     for i in range(9,-1,-1):
         m=minute-i*MINUTE
         current=store.snapshot(symbol,m,cutoff)
+        overall=totals(current)
         for name,buckets in GROUPS.items():
-            value=totals(current,buckets) if current["status"]=="complete" else None
+            value=totals(current,buckets)
+            if value is not None:
+                # Both groups use the SAME total-market turnover of this stock/minute.
+                # Mid-size and UNKNOWN-direction turnover remain in the denominator.
+                value["gross"]=overall["gross"]
+                value["intensity"]=value["net"]/value["gross"] if value["gross"] else None
             result=states[name].push(m,value,as_of=cutoff)
             if i==0:
                 entry=group_amounts(current,buckets)
@@ -94,7 +101,7 @@ def save_group_chart(db,store,symbol,minute,cutoff):
          AND n.day=o.day AND n.serial=o.serial AND n.revision>o.revision AND n.observed<=?)
        ORDER BY o.traded DESC,o.serial DESC LIMIT 1""",(symbol,a,b,c,c)).fetchone()
     price=None if row is None else {"value":row[0],"market_at":row[1],"observed_at":row[2],"source":"trade"}
-    payload={"version":GROUP_VERSION,"groups":groups,"price":price,
+    payload={"version":GROUP_VERSION,"normalization":NORMALIZATION,"groups":groups,"price":price,
              "status":"complete" if current["status"]=="complete" else "UNKNOWN"}
     db.execute("INSERT OR REPLACE INTO flow_group_chart VALUES (?,?,?,?)",
                (symbol,stamp(minute),stamp(cutoff),canonical(payload)))
@@ -139,7 +146,7 @@ def read_chart(path, *, symbol, day, cutoff=None):
                 data=json.loads(row["payload"])
                 known=row["cutoff"]
                 latest_known=max(latest_known or known,known)
-                point.update(known_at=known,status=data["status"],version=data["version"])
+                point.update(known_at=known,status=data["status"],version=data["version"],normalization=data.get("normalization"))
                 if data.get("price"):
                     point["price"]=data["price"]["value"]
                     point["price_evidence"]=data["price"]
