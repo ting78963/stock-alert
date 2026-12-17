@@ -4,6 +4,10 @@ on:
     branches: [research/money-flow-v1]
     paths:
       - 'research/*money_flow*'
+      - 'money_flow_delivery_receipt_v1.py'
+      - 'a_vcp_line_notify_v1.py'
+      - 'f15_eod_signal_report.py'
+      - 'vcp_eod_watchlist_v1.py'
       - '.github/workflows/money-flow-research-tests.yml'
   workflow_dispatch:
 permissions:
