@@ -1,0 +1,18 @@
+[Unit]
+Description=Local money-flow SQLite backup
+
+[Service]
+Type=oneshot
+User=money-flow
+Group=money-flow
+WorkingDirectory=/opt/money-flow/research
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/money-flow/.venv/bin/python money_flow_daily_backup_v1.py /var/lib/money-flow/research.sqlite /var/lib/money-flow/backups
+TimeoutStartSec=180
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/money-flow
