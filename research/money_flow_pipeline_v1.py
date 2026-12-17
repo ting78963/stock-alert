@@ -197,12 +197,16 @@ def make_read_app(path, *, bearer):
         if environ.get("REQUEST_METHOD")!="GET":
             return reply("405 Method Not Allowed",{"error":"method"})
         route=environ.get("PATH_INFO","").lstrip("/")
-        if route not in {"signals","jobs","paper","minutes","chart"}:
+        if route not in {"signals","jobs","paper","minutes","chart","candidates"}:
             return reply("404 Not Found",{"error":"route"})
         try:
             q=parse_qs(environ.get("QUERY_STRING",""),strict_parsing=True,max_num_fields=4)
             if set(q)-{"day","symbol","limit","cutoff"} or any(len(v)!=1 for v in q.values()):
                 raise ValueError("query")
+            if route=="candidates":
+                from money_flow_dot_v1 import read_candidates
+                if set(q)-{"day","cutoff"}:raise ValueError("candidate cohort is not individually filtered")
+                return reply("200 OK",read_candidates(path,day=q["day"][0],cutoff=q.get("cutoff",[None])[0]))
             if route=="chart":
                 from money_flow_chart_v1 import read_chart
                 if "limit" in q: raise ValueError("chart does not use limit")
