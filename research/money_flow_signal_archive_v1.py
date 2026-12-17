@@ -37,12 +37,17 @@ class Archive:
             created_at TEXT NOT NULL, PRIMARY KEY (trade_day,symbol)
           );
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(events)")}
+        if "published_at" not in columns:
+            self.db.execute("ALTER TABLE events ADD COLUMN published_at TEXT")
+        if "context_json" not in columns:
+            self.db.execute("ALTER TABLE events ADD COLUMN context_json TEXT")
 
     def close(self):
         self.db.close()
 
     def capture(self, *, event_id, source, kind, signal_at, flex, symbol=None,
-                received_at=None):
+                received_at=None, published_at=None, trade_day=None, context=None):
         # Caller must attest that this is an actual emitted message; this
         # module does not send it or reconstruct a missing historical card.
         if not isinstance(event_id, str) or not event_id.strip() or source not in SOURCES or kind not in KINDS:
@@ -60,8 +65,24 @@ class Archive:
         if arrival < event_time:
             raise ValueError("received before event")
         day = datetime.fromisoformat(event_time).astimezone(TPE).date().isoformat()
+        if trade_day is not None:
+            from datetime import date
+            if date.fromisoformat(trade_day).isoformat() != trade_day or (kind == "signal" and trade_day != day):
+                raise ValueError("invalid trading day")
+            if trade_day > day:
+                raise ValueError("future trading day")
+            day = trade_day
+        published = stamp(published_at) if published_at is not None else None
+        if published is not None and not event_time <= published <= arrival:
+            raise ValueError("invalid publication chronology")
+        if context is not None and not isinstance(context, dict):
+            raise ValueError("invalid context")
+        context_json = canonical(context) if context is not None else None
         payload = canonical(flex)
-        digest = sha256(canonical([source,kind,day,symbol,event_time,payload]).encode()).hexdigest()
+        identity = [source,kind,day,symbol,event_time,payload]
+        if published is not None or context_json is not None:
+            identity.extend([published,context_json])
+        digest = sha256(canonical(identity).encode()).hexdigest()
         self.db.execute("BEGIN IMMEDIATE")
         try:
             prior = self.db.execute("SELECT digest FROM events WHERE event_id=?", (event_id,)).fetchone()
@@ -70,8 +91,8 @@ class Archive:
                     raise ValueError("immutable event identity conflict")
                 self.db.commit()
                 return False, False
-            self.db.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)",
-                            (event_id,source,kind,day,symbol,event_time,arrival,digest,payload))
+            self.db.execute("INSERT INTO events (event_id,source,kind,trade_day,symbol,signal_at,received_at,digest,flex_json,published_at,context_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (event_id,source,kind,day,symbol,event_time,arrival,digest,payload,published,context_json))
             new_intent = False
             if kind == "signal" and source in {"B","VCP"}:
                 cur = self.db.execute("INSERT OR IGNORE INTO tracking VALUES (?,?,?,?)",
@@ -93,7 +114,7 @@ class Archive:
         if not include_eod:
             sql += " AND kind='signal'"
         sql += " ORDER BY received_at,event_id"
-        return [{**dict(row), "flex": json.loads(row["flex_json"])}
+        return [{**dict(row), "flex": json.loads(row["flex_json"]), "context": json.loads(row["context_json"]) if row["context_json"] is not None else None}
                 for row in self.db.execute(sql,args)]
 
     def tracking_intents(self):
