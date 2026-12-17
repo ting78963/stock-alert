@@ -20,6 +20,8 @@ class Pipeline:
     def __init__(self, path):
         self.db = sqlite3.connect(path, timeout=5, isolation_level=None)
         self.db.row_factory = sqlite3.Row
+        from money_flow_chart_v1 import init_chart
+        init_chart(self.db)
         self.db.executescript("""
           CREATE TABLE IF NOT EXISTS flow_trends (
             symbol TEXT, minute TEXT, cutoff TEXT, payload TEXT NOT NULL,
@@ -85,7 +87,7 @@ class Pipeline:
 def read_view(path, route, day, symbol=None, limit=50):
     """Read-only, bounded data interface. Caller must enforce private auth."""
     from pathlib import Path
-    if route not in {"signals","jobs","paper","minutes"}:
+    if route not in {"signals","jobs","paper","minutes","chart"}:
         raise ValueError("unknown route")
     from datetime import date
     if date.fromisoformat(day).isoformat()!=day or type(limit) is not int or not 1<=limit<=100:
@@ -159,6 +161,8 @@ def ingest_batch(pipeline, store, *, day, symbol, owner, now, offset, trades, pr
             raise ValueError("proof outside available stock/day")
         store.cover(proof)
         store.checkpoint(symbol,proof.minute,now)
+        from money_flow_chart_v1 import save_group_chart
+        save_group_chart(pipeline.db,store,symbol,proof.minute,now)
         # Recompute only the adjacent 10-minute window at the actual cutoff.
         # This is a new observation, never a rewrite of earlier cutoffs.
         from money_flow_v1 import Trend, totals, MINUTE
@@ -193,12 +197,17 @@ def make_read_app(path, *, bearer):
         if environ.get("REQUEST_METHOD")!="GET":
             return reply("405 Method Not Allowed",{"error":"method"})
         route=environ.get("PATH_INFO","").lstrip("/")
-        if route not in {"signals","jobs","paper","minutes"}:
+        if route not in {"signals","jobs","paper","minutes","chart"}:
             return reply("404 Not Found",{"error":"route"})
         try:
-            q=parse_qs(environ.get("QUERY_STRING",""),strict_parsing=True,max_num_fields=3)
-            if set(q)-{"day","symbol","limit"} or any(len(v)!=1 for v in q.values()):
+            q=parse_qs(environ.get("QUERY_STRING",""),strict_parsing=True,max_num_fields=4)
+            if set(q)-{"day","symbol","limit","cutoff"} or any(len(v)!=1 for v in q.values()):
                 raise ValueError("query")
+            if route=="chart":
+                from money_flow_chart_v1 import read_chart
+                if "limit" in q: raise ValueError("chart does not use limit")
+                return reply("200 OK",read_chart(path,symbol=q["symbol"][0],day=q["day"][0],cutoff=q.get("cutoff",[None])[0]))
+            if "cutoff" in q: raise ValueError("cutoff only supported for chart")
             rows=read_view(path,route,q["day"][0],q.get("symbol",[None])[0],int(q.get("limit",["50"])[0]))
             if route=="signals":
                 for row in rows:
