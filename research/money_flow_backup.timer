@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily money-flow SQLite backup after Taiwan market close
+
+[Timer]
+OnCalendar=*-*-* 17:30:00 Asia/Taipei
+Persistent=true
+Unit=money_flow_backup.service
+
+[Install]
+WantedBy=timers.target
