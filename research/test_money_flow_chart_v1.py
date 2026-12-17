@@ -61,6 +61,8 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(small["trend"]["state"],"persistent")
         self.assertGreater(D(large["trend"]["interval_net"]),0)
         self.assertLess(D(small["trend"]["interval_net"]),0)
+        self.assertEqual(D(large["trend"]["intensity"]),D("1000000")/D("1010000"))
+        self.assertEqual(D(small["trend"]["intensity"]),-D("10000")/D("1010000"))
         self.assertEqual(last["price"],"100.5")
         self.assertEqual(last["raw_fugle"]["tradeVolumeAtBid"],"120")
 
