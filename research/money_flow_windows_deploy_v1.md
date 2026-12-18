@@ -75,7 +75,7 @@ Surface 已 init 後：
 F15/VCP 盤後報告僅歸檔。資料可用時點以實際匯入為準，非歷史訊號時間。
 匯入未啟用任何 API、輪詢、網站公開服務或 DOT 決策。
 
-## 自動拉取協議（雲端尚未配置）
+## 自動拉取協議（雲端信箱已配置，身份尚未啟用）
 Surface 主動向私有信箱取件，不在家中開放入站服務。
 `money_flow_pull_v1.pull_pending` 重用既有回執驗證及 inbox：
 每回合最多 20 件（可設定 1–100），每件先寫入 SQLite，再確認雲端收件。
@@ -97,7 +97,30 @@ Access Token、Refresh Token 或 Service Role Key。
 `money_flow_mailbox_v1.MailboxHTTP` 必須使用指定專案 HTTPS、publishable key、
 各自的已驗證使用者 access token 取得函數，禁止 HTTP 重導向、單次回應大小及逾時受限。
 `Mailbox.publish` 接原有 Outbox.deliver_once；`Mailbox.fetch` 與
-`Mailbox.acknowledge` 接 pull_pending。尚無登入／續期程式、定時啟動或正式交付。
+`Mailbox.acknowledge` 接 pull_pending。登入／續期已提供離線驗證版；尚無定時啟動或正式交付。
 雲端 SQL 測試使用回滾交易及假身份，不算真實 Auth/HTTPS 端到端驗證。
 啟用前需完成有效期、撤銷、容量與僅已確認資料的保留政策，以及實機驗證；
 帳號未配置前保持不收發。
+
+### 限權登入及實機一次性收件
+
+使用 Supabase Dashboard Authentication > Users（或正式 Admin API）建立兩個獨立
+帳號，UID 必須實際存在，禁止直接寫 auth.users。管理者只在研究專案將各 UID
+加入 money_flow_private.principals，分別標記 publisher、consumer。
+帳密不放 GitHub、聊天、命令列、日誌或公開網站。正式服務應使用各自受保護
+的秘密儲存；Surface 先使用互動密碼提示，不需建立長期 token 檔案。
+禁止共享 service-role key。未建立兩個帳號及未驗證權限前不啟用正式傳輸。
+
+Surface 的 consumer 帳號授權完成並初始化後，可設定非秘密設定值
+MONEY_FLOW_RELAY_URL、MONEY_FLOW_RELAY_PUBLISHABLE_KEY、MONEY_FLOW_RELAY_UID、
+MONEY_FLOW_RELAY_EMAIL，再執行：
+
+```powershell
+.\.venv\Scripts\python.exe research\money_flow_relay_once_v1.py --limit 20
+```
+
+密碼由隱藏提示輸入。權杖僅在程序記憶體中保存，提前更新；
+更新結果不確定或身份不符立即停止，禁止重用可能已輪替的 refresh token。
+一次性執行沒有背景服務、富果 API 或實際下單。EMPTY 只證明本次查無待收件，
+不代表雙端傳輸驗收。真實測試需確認隔離身份、HTTPS、原文、重送去重、
+持久寫入後 ACK、實際可用時間，以及撤銷後不能存取。
