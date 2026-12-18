@@ -9,12 +9,14 @@ import getpass
 import os
 from pathlib import Path
 import tempfile
+import sys
 import warnings
 
 from money_flow_auth_v1 import scoped_mailbox
 from money_flow_mailbox_v1 import SMOKE_ID, SELECT
 from money_flow_handoff_v1 import pack, receive
 from money_flow_signal_archive_v1 import Archive
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 from money_flow_delivery_receipt_v1 import make_receipt
 
 

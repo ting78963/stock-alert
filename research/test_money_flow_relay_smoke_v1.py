@@ -1,9 +1,21 @@
 import unittest
+import os
+from pathlib import Path
+import subprocess
+import sys
 from money_flow_relay_smoke_v1 import fixture, run
 from money_flow_mailbox_v1 import Mailbox, SMOKE_ID
 from money_flow_signal_archive_v1 import canonical
 
 class SmokeTests(unittest.TestCase):
+    def test_direct_script_help(self):
+        script=Path(__file__).with_name('money_flow_relay_smoke_v1.py')
+        env=dict(os.environ); env.pop('PYTHONPATH',None)
+        result=subprocess.run([sys.executable,str(script),'--help'],env=env,
+                              capture_output=True,text=True,timeout=15)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('--publisher-uid',result.stdout)
+
     def test_complete_relay_and_retry(self):
         rows={}
         def transport(role):
