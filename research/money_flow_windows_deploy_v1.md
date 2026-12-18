@@ -141,3 +141,33 @@ F15:00000000-0000-4000-8000-000000000001 交付明確標示 SMOKE ONLY 的假 F1
 正常 Mailbox.fetch 拒絕匯入此保留 ID。無論成功或失敗，先由專案管理者核對
 並清理該精確測試 ID 及 digest，再允許普通收件程序。禁止刪除其他資料。
 此驗證不代表 Render 正式環境、長時運行或富果資料驗收。
+
+### Surface 常駐收件（需實機核准）
+
+完成雙帳號驗證並由管理者清除測試列後，使用 consumer 的四個
+MONEY_FLOW_RELAY_* 環境變數，執行 configure 並輸入 Surface 專用密碼：
+
+```powershell
+.\.venv\Scripts\python.exe research\money_flow_surface_agent_v1.py configure
+.\.venv\Scripts\python.exe research\money_flow_surface_agent_v1.py install
+```
+
+configure 先查核 HTTPS/帳號，使用 Windows DPAPI 目前使用者範圍加密密碼，
+保存於本機 SSD 的 MoneyFlowResearch/relay.profile.json，勿複製到 SDXC 或雲端。
+程序使用時會在記憶體解密；同一 Windows 使用者的惡意程式仍可能取得秘密。
+install 設定目前使用者登入時啟動的 MoneyFlowResearch-Relay 工作，不需儲存
+Windows 密碼或以管理員權限運行；不會自動覆蓋已存在的工作。
+登出或關機時不能收件。睡眠/網路中斷期間留待雲端回補，不冒充當時可用資訊。
+每 30 秒檢查；每批最多 20 件，滿批 2 秒後續跑，失敗最長退避 5 分鐘；
+只有資料庫持久寫入成功後才 ACK。OS 檔案鎖避免並行；正常狀態按回合覆蓋
+relay.status.json，無無限增長的日誌或行情 API。登入後檢查：
+
+```powershell
+Get-ScheduledTask -TaskName MoneyFlowResearch-Relay
+.\.venv\Scripts\python.exe research\money_flow_surface_agent_v1.py status
+```
+
+停止使用時 `Stop-ScheduledTask -TaskName MoneyFlowResearch-Relay` 並
+`Disable-ScheduledTask -TaskName MoneyFlowResearch-Relay`；保持 SQLite、憑證與
+原始訊號不變。停用後才可重新 configure。自動備份、電源防睡眠、
+正式 Render 發布、富果資料收集與 DOT 策略均尚未啟用。
