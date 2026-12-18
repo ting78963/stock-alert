@@ -37,7 +37,8 @@ class DailyBackupTest(unittest.TestCase):
         first = daily_backup(self.db, self.backups, reserve_bytes=0)
         with self.assertRaises(RuntimeError):
             daily_backup(self.db, self.backups, budget_bytes=1, reserve_bytes=0)
-        self.assertEqual(list(self.backups.iterdir()), [first])
+        self.assertEqual([p.resolve() for p in self.backups.iterdir()], [first.resolve()])
 
 if __name__ == "__main__":
     unittest.main()
+
