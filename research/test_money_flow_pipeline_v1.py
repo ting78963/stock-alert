@@ -107,6 +107,34 @@ class PipelineTests(unittest.TestCase):
         app({**env,"HTTP_AUTHORIZATION":"Bearer "+"x"*32,"REQUEST_METHOD":"POST"},lambda s,h:statuses.append(s))
         self.assertEqual(statuses[-1],"405 Method Not Allowed")
 
+    def test_strong_display_original_only_and_point_in_time(self):
+        from money_flow_pipeline_v1 import _signal_display
+        context={"stock_name":"台積電","line_quality_assessment_v1":{
+            "schema":"line_quality_v1","status":"EVALUATED","core":True,
+            "six_advantage":True,"hint":"six_advantage"},
+            "line_indicator_snapshot_v1":{"strong_buy":True,"strong_technical":True,
+                "strong_liquidity":{"version":"strong_liquidity_v1","status":"PASS","observed_at":T}}}
+        flex={"type":"flex","altText":"測試","contents":{"type":"bubble","body":{
+            "type":"box","layout":"vertical","contents":[{"type":"text","text":"🔥 強勢辨識訊號 🔥"}]}}}
+        published="2026-12-17T10:00:05+08:00"
+        received="2026-12-17T10:01:00+08:00"
+        self.archive.capture(event_id="strong",source="B",kind="signal",
+            symbol="2330",signal_at=T,published_at=published,received_at=received,
+            flex=flex,context=context)
+        self.assertEqual(read_view(self.path,"signals",DAY,cutoff=published),[])
+        row=read_view(self.path,"signals",DAY,cutoff=received)[0]
+        self.assertEqual(row["quality"],"six_advantage")
+        self.assertEqual(row["strong_signal"]["source"],"original_flex")
+        self.assertEqual(row["strong_signal"]["available_at"],row["received_at"])
+        self.assertEqual(row["strong_signal"]["confirmed_at"],row["published_at"])
+        context["line_indicator_snapshot_v1"]["strong_liquidity"]["observed_at"]="2026-12-17T10:02:00+08:00"
+        self.archive.capture(event_id="future",source="B",kind="signal",
+            symbol="6166",signal_at=T,published_at=published,received_at=received,
+            flex=flex,context=context)
+        self.assertIsNone(read_view(self.path,"signals",DAY,"6166",cutoff=received)[0]["strong_signal"])
+        self.event(symbol="2317",eid="ordinary")
+        self.assertIsNone(read_view(self.path,"signals",DAY,"2317",cutoff=received)[0]["strong_signal"])
+
     def test_actual_vcp_flex_receipt(self):
         event={"stock_id":"6166","name":"凌華","pivot":98.4,"price":99.5,
                "date":DAY,"recognition_time":"10:00"}
@@ -138,3 +166,4 @@ class PipelineTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
