@@ -2053,6 +2053,14 @@ class Scanner:
             raise AuditStop(f"stale Snapshot: snapshot={snap_date}, today={now_dt.date().isoformat()}")
 
 
+        # Presentation evidence only, reusing this scan's actual cumulative
+        # volume/amount. No new requests or selection/dedupe changes.
+        try:
+            from line_strong_liquidity_v1 import publish_snapshot
+            publish_snapshot(snaps, now_dt)
+        except Exception as exc:
+            print(f"[STRONG LIQUIDITY SKIP] {type(exc).__name__}", flush=True)
+
         vol_min = self.liquidity_minimum(now_dt)
         if vol_min is None and not self.layered_a_enabled:
             print("[A WARMUP] 09:00: EVG/EstimatedVR5 disabled until 09:01", flush=True)
