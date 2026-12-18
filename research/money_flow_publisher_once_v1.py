@@ -25,15 +25,15 @@ def safe_day(day):
         raise ValueError("invalid trading day")
     return day
 
-def stage_day(state_root, day, outbox, delivery_files=()):
+def stage_day(state_root, day, outbox, delivery_files=(), *, scan_b=True):
     day = safe_day(day)
     base = Path(state_root).resolve() / "b_live_runner_v2_p1" / day
-    if base.is_symlink() or base.parent.is_symlink() or (not base.is_dir() and not delivery_files):
+    if scan_b and (base.is_symlink() or base.parent.is_symlink() or (not base.is_dir() and not delivery_files)):
         raise ValueError("missing or unsafe B source directory")
     stats = Counter(valid=0, staged=0, duplicate=0, unsent=0, invalid=0)
     symbols = set()
     dirs = []
-    for item in (base.iterdir() if base.is_dir() else ()):
+    for item in (base.iterdir() if scan_b and base.is_dir() else ()):
         if len(dirs) >= MAX_DIRS:
             raise ValueError("source directory exceeds bound")
         dirs.append(item)
@@ -49,37 +49,37 @@ def stage_day(state_root, day, outbox, delivery_files=()):
         raise ValueError("too many explicit receipts")
     candidates.extend(("DELIVERY", Path(path), None) for path in delivery_files)
     # Validate the same archive contract as the real consumer before publishing.
-    with closing(Archive(":memory:")) as check:
-        for kind, path, symbol in candidates:
-            try:
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("invalid source")
-                record = read_record(path)
-                if not isinstance(record, dict):
-                    raise ValueError("invalid object")
-                if kind == "B":
-                    if record.get("date") != day or record.get("stock_id") != symbol:
-                        raise ValueError("source identity mismatch")
-                    if record.get("line_sent") is not True or record.get("flex_v3_sent") is not True:
-                        stats["unsent"] += 1
-                        continue
-                elif record.get("trade_day") != day:
-                    raise ValueError("receipt day mismatch")
-                elif record.get("kind") == "signal" and not re.fullmatch(r"[0-9A-Z]{4,8}", record.get("symbol") or ""):
-                    raise ValueError("invalid receipt stock identity")
-                env = pack(kind, record)
-                if env["transfer_id"] == SMOKE_ID:
-                    raise ValueError("test receipt excluded")
+    for kind, path, symbol in candidates:
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("invalid source")
+            record = read_record(path)
+            if not isinstance(record, dict):
+                raise ValueError("invalid object")
+            if kind == "B":
+                if record.get("date") != day or record.get("stock_id") != symbol:
+                    raise ValueError("source identity mismatch")
+                if record.get("line_sent") is not True or record.get("flex_v3_sent") is not True:
+                    stats["unsent"] += 1
+                    continue
+            elif record.get("trade_day") != day:
+                raise ValueError("receipt day mismatch")
+            elif record.get("kind") == "signal" and not re.fullmatch(r"[0-9A-Z]{4,8}", record.get("symbol") or ""):
+                raise ValueError("invalid receipt stock identity")
+            env = pack(kind, record)
+            if env["transfer_id"] == SMOKE_ID:
+                raise ValueError("test receipt excluded")
+            with closing(Archive(":memory:")) as check:
                 receive(check, env)
-                changed = outbox.stage(kind, record)
-                stats["valid"] += 1
-                stats["staged" if changed else "duplicate"] += 1
-                if kind == "B":
-                    symbols.add(symbol)
-                elif record["kind"] == "signal":
-                    symbols.add(record["symbol"])
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                stats["invalid"] += 1
+            changed = outbox.stage(kind, record)
+            stats["valid"] += 1
+            stats["staged" if changed else "duplicate"] += 1
+            if kind == "B":
+                symbols.add(symbol)
+            elif record["kind"] == "signal":
+                symbols.add(record["symbol"])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            stats["invalid"] += 1
     return {**stats, "b_source_present": base.is_dir(), "signal_symbols": sorted(symbols)}
 
 def publish_pending(outbox, mailbox, limit):
