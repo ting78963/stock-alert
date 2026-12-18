@@ -14,6 +14,8 @@ from money_flow_signal_archive_v1 import canonical
 
 MAX_RESPONSE = 512_000
 SELECT = "transfer_id,digest,envelope,acked_at"
+# Reserved one-shot test identity. Never import into the research database.
+SMOKE_ID = "F15:00000000-0000-4000-8000-000000000001"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -105,7 +107,10 @@ class Mailbox:
         row=self._one(status,rows)
         if row is None:return None
         if row.get("acked_at") is not None:raise ValueError("already acknowledged")
-        return self._verified(row)
+        env = self._verified(row)
+        if env["transfer_id"] == SMOKE_ID:
+            raise ValueError("isolated smoke receipt requires admin cleanup")
+        return env
 
     def acknowledge(self,ack):
         if set(ack)!={"status","transfer_id","digest"} or ack["status"]!="ACK":

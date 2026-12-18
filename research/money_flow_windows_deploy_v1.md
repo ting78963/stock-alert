@@ -124,3 +124,20 @@ MONEY_FLOW_RELAY_EMAIL，再執行：
 一次性執行沒有背景服務、富果 API 或實際下單。EMPTY 只證明本次查無待收件，
 不代表雙端傳輸驗收。真實測試需確認隔離身份、HTTPS、原文、重送去重、
 持久寫入後 ACK、實際可用時間，以及撤銷後不能存取。
+
+### 真實 HTTPS 雙端隔離驗證（一次性）
+
+僅在研究 Supabase 專案、兩個限權身分建立且正式傳輸未啟用時執行。
+沿用 consumer 的四個 MONEY_FLOW_RELAY_* 環境變數；另外傳入 publisher UID
+及 email（非密碼），以隱藏提示輸入兩個專用密碼。
+
+```powershell
+.\.venv\Scripts\python.exe research\money_flow_relay_smoke_v1.py --publisher-uid <UID> --publisher-email <EMAIL>
+```
+
+程式先確認沒有其他待收件，再透過真實 Auth/HTTPS 使用保留的測試 ID
+F15:00000000-0000-4000-8000-000000000001 交付明確標示 SMOKE ONLY 的假 F15。
+只寫臨時 SQLite，無股票追蹤；重送、重複匯入、持久 ACK 皆須一致。
+正常 Mailbox.fetch 拒絕匯入此保留 ID。無論成功或失敗，先由專案管理者核對
+並清理該精確測試 ID 及 digest，再允許普通收件程序。禁止刪除其他資料。
+此驗證不代表 Render 正式環境、長時運行或富果資料驗收。
