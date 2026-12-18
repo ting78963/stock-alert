@@ -84,7 +84,50 @@ class Pipeline:
             raise ValueError("not unknown")
 
 
-def read_view(path, route, day, symbol=None, limit=50):
+def _has_strong_flex(value):
+    if isinstance(value, dict):
+        if value.get("type") == "text" and value.get("text") == "🔥 強勢辨識訊號 🔥":
+            return True
+        return any(_has_strong_flex(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_strong_flex(v) for v in value)
+    return False
+
+
+def _signal_display(row):
+    """Project only facts preserved in the original delivered card."""
+    context = json.loads(row.pop("context_json") or "{}")
+    row["name"] = context.get("stock_name") or context.get("name") or None
+    quality = context.get("line_quality_assessment_v1")
+    row["quality"] = None
+    if isinstance(quality, dict) and quality.get("schema") == "line_quality_v1" and quality.get("status") == "EVALUATED":
+        if quality.get("six_advantage") is True and quality.get("hint") == "six_advantage":
+            row["quality"] = "six_advantage"
+        elif quality.get("core") is True and quality.get("hint") == "core":
+            row["quality"] = "core"
+    row["strong_signal"] = None
+    indicators = context.get("line_indicator_snapshot_v1")
+    if row["kind"] != "signal" or not isinstance(indicators, dict):
+        return row
+    liq = indicators.get("strong_liquidity")
+    if not (indicators.get("strong_buy") is True and indicators.get("strong_technical") is True
+            and isinstance(liq, dict) and liq.get("version") == "strong_liquidity_v1"
+            and liq.get("status") == "PASS" and row["published_at"]
+            and _has_strong_flex(json.loads(row["flex_json"]))):
+        return row
+    try:
+        observed = stamp(liq["observed_at"])
+        if not (observed <= row["published_at"] <= row["received_at"]
+                and instant(observed).astimezone(TPE).date().isoformat() == row["trade_day"]):
+            return row
+    except (KeyError, ValueError, TypeError):
+        return row
+    row["strong_signal"] = {"status":"CONFIRMED","source":"original_flex",
+                            "confirmed_at":row["published_at"],"available_at":row["received_at"]}
+    return row
+
+
+def read_view(path, route, day, symbol=None, limit=50, *, cutoff=None):
     """Read-only, bounded data interface. Caller must enforce private auth."""
     from pathlib import Path
     if route not in {"signals","jobs","paper","minutes","chart"}:
@@ -98,11 +141,14 @@ def read_view(path, route, day, symbol=None, limit=50):
     db.row_factory=sqlite3.Row
     try:
         if route=="signals":
-            sql="SELECT event_id,source,kind,trade_day,symbol,signal_at,received_at,published_at,flex_json FROM events WHERE trade_day=?"
-            args=[day]
+            now=stamp(datetime.now(timezone.utc))
+            t=stamp(cutoff) if cutoff is not None else now
+            if t>now: raise ValueError("future cutoff")
+            sql="SELECT event_id,source,kind,trade_day,symbol,signal_at,received_at,published_at,flex_json,context_json FROM events WHERE trade_day=? AND received_at<=? AND signal_at<=?"
+            args=[day,t,t]
             if symbol:
                 sql+=" AND symbol=?"; args.append(symbol)
-            rows=db.execute(sql+" ORDER BY received_at,event_id LIMIT ?",args+[limit])
+            return [_signal_display(dict(r)) for r in db.execute(sql+" ORDER BY signal_at,event_id LIMIT ?",args+[limit])]
         elif route=="minutes":
             if not symbol:
                 raise ValueError("symbol required")
@@ -211,8 +257,8 @@ def make_read_app(path, *, bearer):
                 from money_flow_chart_v1 import read_chart
                 if "limit" in q: raise ValueError("chart does not use limit")
                 return reply("200 OK",read_chart(path,symbol=q["symbol"][0],day=q["day"][0],cutoff=q.get("cutoff",[None])[0]))
-            if "cutoff" in q: raise ValueError("cutoff only supported for chart")
-            rows=read_view(path,route,q["day"][0],q.get("symbol",[None])[0],int(q.get("limit",["50"])[0]))
+            if "cutoff" in q and route!="signals": raise ValueError("cutoff not supported for route")
+            rows=read_view(path,route,q["day"][0],q.get("symbol",[None])[0],int(q.get("limit",["50"])[0]),cutoff=q.get("cutoff",[None])[0])
             if route=="signals":
                 for row in rows:
                     row["flex"]=json.loads(row.pop("flex_json"))
@@ -222,3 +268,4 @@ def make_read_app(path, *, bearer):
         except (sqlite3.Error,OSError):
             return reply("503 Service Unavailable",{"error":"storage unavailable"})
     return app
+
