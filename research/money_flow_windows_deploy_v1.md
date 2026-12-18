@@ -84,3 +84,20 @@ Surface 主動向私有信箱取件，不在家中開放入站服務。
 預設不會執行背景程序、呼叫富果或開放入站連線。
 後續需選定私有持久信箱、限定寫入端／讀取端權限、端到端 HTTPS、
 逾時與重試、保留期限／容量、實機權限與時鐘校準，才得啟用。
+
+## Supabase 私有訊號信箱（已建立，尚未啟用帳號）
+獨立 money-flow-research 專案，Tokyo；建立時 Supabase 報價為每月 0 USD。
+不得使用勤務表專案。資料表 `public.money_flow_mailbox` 以 canonical JSON 原文保存，
+避免 JSONB 的數值格式正規化破壞雜湊。RLS 及欄位權限禁止匿名訪問、修改原訊號、
+刪除、由發布者確認收件或由接收者新增訊號；ACK 時刻由資料庫產生。
+`money_flow_private.principals` 為明確的 UID 授權清單；目前空白。
+需先透過正常 Supabase Auth 管理流程建立獨立發布與收件身分，安全保存憑證，
+以管理權限設定對應 UID。不要在聊天、GitHub、程式碼或公開前端放入密碼、
+Access Token、Refresh Token 或 Service Role Key。
+`money_flow_mailbox_v1.MailboxHTTP` 必須使用指定專案 HTTPS、publishable key、
+各自的已驗證使用者 access token 取得函數，禁止 HTTP 重導向、單次回應大小及逾時受限。
+`Mailbox.publish` 接原有 Outbox.deliver_once；`Mailbox.fetch` 與
+`Mailbox.acknowledge` 接 pull_pending。尚無登入／續期程式、定時啟動或正式交付。
+雲端 SQL 測試使用回滾交易及假身份，不算真實 Auth/HTTPS 端到端驗證。
+啟用前需完成有效期、撤銷、容量與僅已確認資料的保留政策，以及實機驗證；
+帳號未配置前保持不收發。

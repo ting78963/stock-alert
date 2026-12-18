@@ -37,3 +37,4 @@ jobs:
       - run: python -m unittest discover -s research -p 'test_money_flow_vm_v1.py' -v
       - run: python -m unittest discover -s research -p 'test_money_flow_file_transfer_v1.py' -v
       - run: python -m unittest discover -s research -p 'test_money_flow_pull_v1.py' -v
+      - run: python -m unittest discover -s research -p 'test_money_flow_mailbox_v1.py' -v
