@@ -59,7 +59,7 @@ def _snapshot(source, destination, deadline_seconds=60, expected_sha256=None):
         digest = sha256_file(temp)
         if expected_sha256 is not None and sha256_file(source) != expected_sha256:
             raise ValueError("backup changed during restore")
-        with temp.open("rb") as handle:
+        with temp.open("r+b") as handle:
             os.fsync(handle.fileno())
         # Atomic publication, never overwrite an existing snapshot or live DB.
         os.link(temp, destination)
@@ -106,3 +106,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

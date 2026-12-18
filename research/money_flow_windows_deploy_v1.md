@@ -1,0 +1,50 @@
+# Surface Pro 7 原生 Windows 試運行（研究機，不是正式 Worker）
+
+硬體：i5-1035G4、8 GB RAM、Windows 11 Home x64、119 GB 內部 SSD、232 GB SDXC。
+沿用研究分支，不需要 Docker、WSL、Oracle VM 或新付費服務。
+
+## 安裝前
+- 在重置之前備份私人資料；首次登入後確認 Windows Update、電源、磁碟剩餘空間。
+- 以一般使用者執行。研究程式及活動 SQLite 庫放在內部 NTFS SSD；
+  確認 `%LOCALAPPDATA%\MoneyFlowResearch` ACL 僅授權適當帳戶。
+- SDXC 僅保存驗證完成的冷備份副本，不能作主庫。先確認檔案系統、
+  可用空間及安全存取；不要自動格式化或刪除任何舊檔。
+- 不開防火牆入站、不轉發路由器連接埠、不把 SQLite 或 token 上傳至 GitHub。
+
+## 本機啟動測試
+在研究分支根目錄的 PowerShell 執行（需已安裝 Python 3.10 x64 及取得研究程式）：
+
+```powershell
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install tzdata
+.\.venv\Scripts\python.exe research\money_flow_windows_v1.py init
+.\.venv\Scripts\python.exe research\money_flow_windows_v1.py backup
+.\.venv\Scripts\python.exe research\money_flow_windows_v1.py smoke-serve
+```
+
+首次 init 生成私有 read.token；重跑保留 token 和資料，沒有假帳戶。
+smoke-serve 僅綁 localhost:8080，提供既有唯讀 API，預設拒絕訊號接收；
+它是本機測試服務，不是正式網站，也不是長期 HTTP 生產服務。
+不要將 token 或資料內容貼入聊天室。Ctrl+C 停止。
+另一個 PowerShell 視窗可用：
+
+```powershell
+$root = Join-Path $env:LOCALAPPDATA "MoneyFlowResearch"
+$token = (Get-Content (Join-Path $root "read.token") -Raw).Trim()
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/signals?day=2026-12-18" -Headers @{Authorization = "Bearer $token"}
+Remove-Variable token
+```
+
+首次預期空陣列，這不是交易資料。備份存在 backups 下的獨立批次目錄，
+含 research.sqlite 和 SHA256。備份總預算預設 5 GiB、最低餘量 1 GiB，
+到門檻停止且不刪資料；此為初始測試保護，不是長期容量估算。
+還原只寫新路徑，不覆蓋主庫。Windows 不作 POSIX 目錄 fsync；
+檔案落盤、完整性檢查、雜湊及獨立目錄發佈仍保留。
+完成批次再複製至 SDXC，核對 SHA256；另需異地私有備份。
+
+## 尚未允許的工作
+- 正式 Worker 訊號交付、富果真實 API 與 DOT 自動模擬均未啟用。
+- 富果 600 RPM 方案不代表剩餘容量已核實；待額度範圍、尖峰、真實逐筆驗證。
+- 等實機驗證後再設自動啟動、備份、故障重啟與私有連線。
+- 試運行首五個有效交易日獨立標記；不得將事後回補時間冒充原本可用時間。
+- 不修改正式 A/B/VCP/F15、不新增實際下單功能。

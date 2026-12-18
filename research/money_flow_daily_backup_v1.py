@@ -39,19 +39,23 @@ def daily_backup(source, directory, *, budget_bytes=5 * 1024**3,
             f.write(digest + "  research.sqlite\n")
             f.flush()
             os.fsync(f.fileno())
-        fd = os.open(staging, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        # Directory fsync is a POSIX operation; Windows flushes the files.
+        if os.name == "posix":
+            fd = os.open(staging, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "-" + staging.name[9:]
         target = directory / name
         staging.rename(target)
-        fd = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        # Directory fsync is a POSIX operation; Windows flushes the files.
+        if os.name == "posix":
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         return target
     finally:
         if staging.exists():
@@ -68,3 +72,4 @@ if __name__ == "__main__":
     print(daily_backup(args.source, args.directory,
                        budget_bytes=args.budget_mib * 1024**2,
                        reserve_bytes=args.reserve_mib * 1024**2))
+
