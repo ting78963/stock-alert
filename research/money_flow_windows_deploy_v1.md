@@ -48,3 +48,29 @@ Remove-Variable token
 - 等實機驗證後再設自動啟動、備份、故障重啟與私有連線。
 - 試運行首五個有效交易日獨立標記；不得將事後回補時間冒充原本可用時間。
 - 不修改正式 A/B/VCP/F15、不新增實際下單功能。
+
+## 私有檔案交接備援（不開放網路入站）
+
+研究分支提供單筆原始訊號匯出及 Surface 匯入；這是離線驗證的備援，
+不是已部署的自動交付。來源須是真正保存的 B 成功事件，或 VCP/F15 成功
+交付回執；不得重建歷史卡片。正式 main 尚未接入研究分支的 VCP/F15
+回執保存，缺資料標 UNKNOWN，勿當作沒訊號。
+
+在可信來源機以研究分支程式匯出（B 事件使用 B，VCP/F15 回執使用 DELIVERY）：
+
+```powershell
+.\.venv\Scripts\python.exe research\money_flow_file_transfer_v1.py export --kind B --source C:\private\original.json --destination C:\private\transfer.json
+```
+
+出口只接受既有原始回執，保留原檔，目的需新路徑且使用支援硬連結的本機 NTFS/ext4。
+透過私有可信管道傳送完成的 transfer.json；不能放公開網站、GitHub 或聊天。
+SHA-256 只核對完整性，不能證明來源身分。
+Surface 已 init 後：
+
+```powershell
+.\.venv\Scripts\python.exe research\money_flow_file_transfer_v1.py import --source C:\private\transfer.json
+```
+
+收到 RECEIPT_IMPORT_ACK 才算該檔成功儲存。重複匯入不重複建立事件與股票日追蹤；
+F15/VCP 盤後報告僅歸檔。資料可用時點以實際匯入為準，非歷史訊號時間。
+匯入未啟用任何 API、輪詢、網站公開服務或 DOT 決策。
