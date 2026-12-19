@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from twse_session_gate_v1 import is_scheduled_open
 from group_limit_up import monitor_loop as group_limit_up_monitor_loop
 from shared_ws_subscriptions_v1 import CandleSubscriptions
+from b_code_loader_v1 import load_b_code
 
 BASE=Path(__file__).resolve().parent
 A=BASE/"fugle_a_scanner_v2_4.py"; BR=BASE/"fugle_b_live_runner_v2_p1_final.py"
@@ -105,7 +106,7 @@ def preflight():
     if LINE_SEND and not (os.environ.get("GROUP_ID","").strip() or os.environ.get("LINE_TO_ID","").strip()):
         raise RuntimeError("LINE destination missing")
 
-def runner_module(): return runpy.run_path(str(BR),run_name="__shared_b_runner__")
+def runner_module(): return load_b_code(BR,"__shared_b_runner__")
 
 def b_time_expired(now=None):
     n=now or now_tpe()
