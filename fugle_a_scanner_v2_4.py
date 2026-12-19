@@ -1826,8 +1826,8 @@ class Scanner:
                 return "UNKNOWN", "SNAPSHOT_VOLUME_INVALID", None
         except (TypeError, ValueError):
             return "UNKNOWN", "SNAPSHOT_VOLUME_INVALID", None
-        if volume < 1000.0:
-            return "FAIL", "CUMULATIVE_LOTS_BELOW_1000", {"cumulative_lots": volume}
+        if volume < 750.0:
+            return "FAIL", "CUMULATIVE_LOTS_BELOW_750", {"cumulative_lots": volume}
         if not self.adapter.has_complete_f10_cache_only(symbol, snapshot_date):
             return "UNKNOWN", "F10_CACHE_MISS_NO_HISTORY_FALLBACK", None
         try:
