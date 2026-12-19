@@ -38,10 +38,20 @@ def notify_once(event, sent, *, sender=None):
     # A proposal can be pending; do not label it a confirmed breakout below Pivot.
     if not (float(event["price"]) > float(event["pivot"])):
         return False
-    if sender is None:
+    native = sender is None
+    if native:
         sender = send_line
-    sender(flex, key)
+    accepted = sender(flex, key)
     sent[key] = True
+    # A 409 cannot prove that the newly rendered payload was the original.
+    if native and accepted == 200 and os.getenv("MONEY_FLOW_RECEIPT_DIR"):
+        try:
+            from money_flow_delivery_receipt_v1 import capture_if_enabled
+            capture_if_enabled(source="VCP", kind="signal", day=event["date"],
+                retry=str(uuid.uuid5(uuid.NAMESPACE_URL, "a-vcp-line:" + key)),
+                messages=[flex], event=event)
+        except Exception:
+            print("[MONEY FLOW RECEIPT FAIL] adapter", flush=True)
     return True
 
 
@@ -61,6 +71,7 @@ def send_line(flex, key):
         with urllib.request.urlopen(req, timeout=10) as response:
             if response.status != 200:
                 raise RuntimeError("VCP LINE status " + str(response.status))
+        return 200
     except urllib.error.HTTPError as exc:
         # LINE retry-key duplicate acceptance is 409; other errors retry next scan.
         if exc.code != 409:
