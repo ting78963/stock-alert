@@ -19,6 +19,8 @@ jobs:
         run: python -m py_compile fugle_a_scanner_v2_4.py vcp_a.py vcp_scan_once_adapter.py
       - name: Execute real scanner self-test
         run: python fugle_a_scanner_v2_4.py --self-test
+      - name: Verify SURGE 750-lot boundary, EVG OR and F10 quality
+        run: python -m unittest discover -s tests -p test_surge_750_contract.py -v
       - name: Verify current VCP trigger, handoff retry and dedupe
         run: python -m unittest discover -s tests -p test_vcp_isolated_handoff_contract.py -v
 
