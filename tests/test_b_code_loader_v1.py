@@ -1,4 +1,5 @@
 import concurrent.futures
+import dataclasses
 import gc
 import runpy
 import tempfile
@@ -67,6 +68,29 @@ class CodeLoaderTests(unittest.TestCase):
         for vr in (0.0, 0.49, 0.5, 1.4, float('nan')):
             for gain in (2.9, 3, 4.99, 5, 5.99, 6):
                 self.assertEqual(old['abc'](vr, gain), new['abc'](vr, gain))
+
+    def test_incremental_p1_signal_equivalence(self):
+        import pandas as pd
+        path = loader._ROOT / 'f13_incremental_state.py'
+        old = runpy.run_path(str(path), run_name='__old_f13__')['FastP1State']()
+        new = loader.load_b_code(path, '__new_f13__')['FastP1State']()
+        rows = []
+        for minute in range(9 * 60, 9 * 60 + 30):
+            t = f'{minute // 60:02}:{minute % 60:02}:00'
+            close = {11: 100.1, 15: 100.4, 20: 100.3, 25: 100.6,
+                     26: 100.8, 27: 101.0}.get(minute % 60, 99.0 if minute <= 550 else 100.2)
+            high = 100.0 if minute == 540 else close + 0.1
+            rows.append(dict(time_str=t, minute_abs=float(minute), open=close,
+                             high=high, low=close-0.1, close=close, volume=100))
+        frame = pd.DataFrame(rows)
+        old.initialize_after_0910(frame)
+        new.initialize_after_0910(frame)
+        for _, row in frame[frame.time_str > '09:10:00'].iterrows():
+            old.step(row)
+            new.step(row)
+            self.assertEqual(dataclasses.asdict(old), dataclasses.asdict(new))
+            self.assertEqual(old.result(), new.result())
+        self.assertEqual(new.result()['status'], 'P1_FRONTIER')
 
 
 if __name__ == '__main__':
