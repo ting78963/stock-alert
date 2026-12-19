@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import numpy as np, pandas as pd
+from b_code_loader_v1 import load_b_code
 
 HOME=Path.home(); BASE=Path(__file__).resolve().parent
 CORE=BASE/"fugle_b_engine_v2_p1.py"; ADAPTER=BASE/"fugle_b_data_adapter_v1.py"; NOTIFIER=BASE/"line_signal_notifier_v3.py"
@@ -72,13 +73,13 @@ class Runner:
 
         if not CORE.exists():stop(f"Missing {CORE}")
         if not ADAPTER.exists():stop(f"Missing {ADAPTER}")
-        try:self.m=runpy.run_path(str(CORE),run_name="__live_v2_p1_core__")
+        try:self.m=load_b_code(CORE,"__live_v2_p1_core__")
         except BaseException as e:stop(f"Cannot load B Engine v3: {e!r}")
         A=self.m["ATTACK"]; E=self.m["EARLY"]
         if self.m["sha"](A)!=self.m["ATTACK_SHA"]:stop("Attack code SHA mismatch.")
         try:
-            at=runpy.run_path(str(A),run_name="__live_v3_attack__")
-            er=runpy.run_path(str(E),run_name="__live_v3_early__")
+            at=load_b_code(A,"__live_v3_attack__")
+            er=load_b_code(E,"__live_v3_early__")
             at["load_attack_engine"].__globals__["PROJECT"] = BASE
             self.fa,self.cc,self.fe=at["load_attack_engine"]()
             self.bars_df=er["bars_df"]; self.reconstruct=er["reconstruct_a2"]; self.replay=er["replay_early"]
@@ -86,7 +87,7 @@ class Runner:
         F13=BASE/"f13_incremental_state.py"
         if not F13.exists():stop(f"Missing certified F13 state module: {F13}")
         try:
-            self.f13mod=runpy.run_path(str(F13),run_name="__f13_incremental_state__")
+            self.f13mod=load_b_code(F13,"__f13_incremental_state__")
             builder=self.fa.__globals__.get("_build_attack_record")
             if builder is None:stop("Cannot bind certified Attack record builder.")
             self.f13mod["bind_attack_builder"](builder)

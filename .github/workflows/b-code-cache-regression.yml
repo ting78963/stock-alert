@@ -1,0 +1,22 @@
+name: B compiled code cache regression
+on:
+  pull_request:
+    paths:
+      - b_code_loader_v1.py
+      - fugle_b_live_runner_v2_p1_final.py
+      - production_worker_v2_shared_ws.py
+      - tests/test_b_code_loader_v1.py
+      - research/b_code_cache_replay_v1.py
+      - .github/workflows/b-code-cache-regression.yml
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_b_code_loader_v1.py -v
+      - run: python -m unittest discover -s tests -p test_vcp_independent_handoff.py -v
