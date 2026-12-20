@@ -6,4 +6,4 @@ def capture_report(*, report_type, day, retry, messages):
     if os.environ.get("MONEY_FLOW_EXTRA_RECEIPTS_ENABLED") != "1":
         return False
     return capture_if_enabled(source="RPT", kind="eod", report_type=report_type,
-                              day=day, retry=retry, messages=messages)
+                              day=day, retry=retry, messages=messages, total=len(messages))

@@ -96,6 +96,13 @@ class HistoryTests(unittest.TestCase):
         call({"allowed":True,"REQUEST_METHOD":"GET","PATH_INFO":"/days"})
         self.assertEqual(statuses[-1],"503 Service Unavailable")
 
+    def test_multipage_report_preserves_every_original_message(self):
+        r=make_receipt(source="RPT",kind="eod",day=DAY,retry=IDS[0],
+            messages=[CARD,CARD],total=2,report_type="premarket",published_at=PUB)
+        ar=Archive(":memory:");receive(ar,pack("DELIVERY",r))
+        self.assertEqual(ar.db.execute("SELECT count(*) FROM events").fetchone()[0],2)
+        ar.close()
+
     def test_no_extra_capture_by_default(self):
         from money_flow_extra_receipt_v1 import capture_report
         from unittest.mock import patch
