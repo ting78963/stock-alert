@@ -1,4 +1,5 @@
 import unittest
+import json
 import tempfile
 from pathlib import Path
 import sys
@@ -108,5 +109,63 @@ class HistoryTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict("os.environ",{},clear=True):
             self.assertFalse(capture_report(report_type="premarket",day=DAY,retry=IDS[0],messages=[CARD]))
+
+
+    def test_recognition_projection_vcp_and_regular(self):
+        from a_vcp_flex_v1 import build_vcp_flex
+        from line_recognition_banner_v1 import recognition_banner
+        from money_flow_history_audit_v1 import audit
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"a.sqlite"
+            roster=Path(tmp)/"f11.json"
+            roster.write_text(json.dumps({"symbols":{"6166":{"symbol":"6166","name":"凌華"}}},
+                                          ensure_ascii=False),encoding="utf-8")
+            ar=Archive(path)
+            vcp=build_vcp_flex({"stock_id":"6166","name":"凌華","pivot":98.4,
+                "price":99.5,"date":DAY,"recognition_time":"10:12"})
+            ar.capture(event_id="v",source="VCP",kind="signal",symbol="6166",
+                signal_at="2026-12-18T10:12:00+08:00",received_at=PUB,flex=vcp,
+                context={})  # original FLEX supplies the labeled price
+            regular={"type":"flex","altText":"original","contents":{"type":"bubble",
+                "body":recognition_banner(233.5,4,"#FFFFFF")}}
+            ar.capture(event_id="b",source="B",kind="signal",symbol="2330",
+                signal_at="2026-12-18T10:12:00+08:00",received_at=PUB,flex=regular,
+                context={"stock_name":"台積電","recognition_price":233.5})
+            ar.close()
+            reader=HistoryReader(path,f11_metadata_path=roster)
+            v=reader.stock_cards(DAY,"6166")["recognition"][0]
+            self.assertEqual(v["stock_name"],"凌華")
+            self.assertEqual(v["recognition_price"],99.5)
+            self.assertEqual(v["recognition_time"],"10:12:00")
+            self.assertEqual(v["field_sources"]["stock_name"],"local_f11_roster")
+            self.assertEqual(v["field_sources"]["recognition_price"],"original_flex")
+            self.assertEqual(v["flex"],vcp)
+            b=reader.events(DAY,symbol="2330")[0]
+            self.assertEqual((b["stock_name"],b["recognition_price"]),("台積電",233.5))
+            self.assertEqual(audit(reader,DAY)["missing_symbols"],[])
+
+    def test_missing_price_never_uses_close_or_pivot(self):
+        from money_flow_history_view_v1 import recognition_fields
+        row={"source":"VCP","kind":"signal","symbol":"6166","trade_day":DAY,"signal_at":PUB}
+        fields=recognition_fields(row,{"pivot":98.4,"close_price":102.5},CARD,{})
+        self.assertIsNone(fields["recognition_price"])
+        self.assertIn("recognition_price",fields["missing_fields"])
+        self.assertIn("stock_name",fields["missing_fields"])
+
+    def test_banner_price_fallback_and_conflicting_labels(self):
+        from money_flow_history_view_v1 import flex_price, positive_price
+        from line_recognition_banner_v1 import recognition_banner
+        banner=recognition_banner(123.45,1,"#FFFFFF")
+        self.assertEqual(flex_price(banner,"B"),123.45)
+        self.assertIsNone(flex_price({"contents":[banner,recognition_banner(120,1,"#FFFFFF")]},"B"))
+        for v in (0,-1,"NaN","Infinity",True):
+            self.assertIsNone(positive_price(v))
+
+    def test_roster_identity_mismatch_is_not_a_name(self):
+        from money_flow_history_view_v1 import load_f11_names
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"f11.json"
+            path.write_text(json.dumps({"symbols":{"6166":{"symbol":"2330","name":"wrong"}}}),encoding="utf-8")
+            self.assertEqual(load_f11_names(path),{})
 
 if __name__=="__main__": unittest.main()

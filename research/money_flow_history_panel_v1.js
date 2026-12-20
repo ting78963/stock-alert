@@ -44,6 +44,13 @@ export async function showHistory({container, readDays, readEvents, readCards, r
     for (const row of rows) {
       const card = document.createElement("div");
       renderFlex(card, row.flex, {
+        // Display metadata is separate from the immutable original FLEX.
+        recognition: {
+          stockName: row.stock_name ?? null,
+          price: row.recognition_price ?? null,
+          time: row.recognition_time ?? null,
+          missingFields: row.missing_fields ?? []
+        },
         onStockSelect: async symbol => {
           if (current !== generation) return;
           await showStockHistory({container:detail, day, symbol, readCards, renderFlex});
