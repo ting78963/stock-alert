@@ -42,6 +42,40 @@ class SurfaceTests(unittest.TestCase):
             signal_at=START,received_at=START,flex={"type":"flex","altText":"synthetic",
             "contents":{"type":"bubble"}})
 
+    def test_pure_vcp_never_requests_even_with_legacy_job(self):
+        now=START+timedelta(minutes=1)
+        self.c.archive.capture(event_id="vcp",source="VCP",kind="signal",symbol="4924",
+            signal_at=START,received_at=START,flex={"type":"flex","altText":"synthetic",
+            "contents":{"type":"bubble"}})
+        db=self.c.pipeline.db
+        db.execute("INSERT INTO flow_jobs(day,symbol,event_id,available,state) VALUES (?,?,?,?,?)",
+                   (DAY,"4924","vcp",stamp(START),"pending"))
+        p=Pages([([],now,1)])
+        self.assertEqual(self.c.step(now,p),"awaiting_new_trades")
+        self.assertEqual(p.calls,[("2330",DAY,0)])
+        self.assertEqual(self.c.step(now,p),"idle")
+        self.assertEqual(db.execute("SELECT count(*) FROM events WHERE source='VCP'").fetchone()[0],1)
+        # Later actual B unlocks a single job with the real B receipt time.
+        later=now+timedelta(seconds=1)
+        self.c.archive.capture(event_id="b2",source="B",kind="signal",symbol="4924",
+            signal_at=later,received_at=later,flex={"type":"flex","altText":"synthetic",
+            "contents":{"type":"bubble"}})
+        self.assertEqual(self.c.step(now,p),"idle")
+        q=Pages([([],later,1)])
+        self.assertEqual(self.c.step(later,q),"awaiting_new_trades")
+        self.assertEqual(q.calls,[("4924",DAY,0)])
+        self.assertEqual(tuple(db.execute("SELECT event_id,available FROM flow_jobs WHERE symbol='4924'").fetchone()),
+                         ("b2",stamp(later)))
+
+    def test_pure_vcp_does_not_create_job(self):
+        self.c.archive.capture(event_id="vcp",source="VCP",kind="signal",symbol="4924",
+            signal_at=START,received_at=START,flex={"type":"flex","altText":"synthetic",
+            "contents":{"type":"bubble"}})
+        p=Pages([([],START,1)])
+        self.assertEqual(self.c.step(START,p),"awaiting_new_trades")
+        self.assertEqual(p.calls,[("2330",DAY,0)])
+        self.assertEqual(self.c.pipeline.db.execute("SELECT count(*) FROM flow_jobs WHERE symbol='4924'").fetchone()[0],0)
+
     def test_session(self):
         self.assertTrue(session_open(START))
         self.assertFalse(session_open(START+timedelta(days=2)))
@@ -111,3 +145,4 @@ class SurfaceTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
