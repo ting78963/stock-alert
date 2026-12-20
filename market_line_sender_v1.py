@@ -20,4 +20,9 @@ def send_market_flex(card):
     with urllib.request.urlopen(request,timeout=15) as response:
         if response.status not in (200,):
             raise RuntimeError("Market LINE push HTTP "+str(response.status))
+    try:
+        from money_flow_extra_receipt_v1 import capture_report
+        capture_report(report_type="market_maintenance", day=day, retry=retry, messages=[card])
+    except Exception:
+        print("[MONEY FLOW RECEIPT FAIL] market adapter", flush=True)
     return True

@@ -34,8 +34,8 @@ def _signal_time(day, value):
     return _stamp(dt)
 
 def make_receipt(*, source, kind, day, retry, messages, offset=0, total=1,
-                 event=None, published_at=None):
-    if (source, kind) not in {("VCP","signal"), ("VCP","eod"), ("F15","eod")}:
+                 event=None, published_at=None, report_type=None):
+    if (source, kind) not in {("VCP","signal"), ("VCP","eod"), ("F15","eod"), ("AI","signal"), ("RPT","eod")}:
         raise ValueError("unsupported delivery")
     if date.fromisoformat(day).isoformat() != day or str(uuid.UUID(retry)) != retry:
         raise ValueError("invalid delivery identity")
@@ -51,13 +51,18 @@ def make_receipt(*, source, kind, day, retry, messages, offset=0, total=1,
     if kind == "signal":
         if not isinstance(event,dict) or event.get("date") != day or not isinstance(event.get("stock_id"),str) or not event["stock_id"]:
             raise ValueError("invalid VCP event")
-        if offset != 0 or total != 1:
+        if source != "AI" and (offset != 0 or total != 1):
             raise ValueError("signal is a single card")
         symbol = event["stock_id"]
         signal_at = _signal_time(day,event["recognition_time"])
         if signal_at > pub:
             raise ValueError("future recognition time")
         context = {k:event[k] for k in ("name","pivot","price","change_pct","vol_ratio","volume_zhang","recognition_time") if k in event}
+    if source == "RPT":
+        import re
+        if not isinstance(report_type,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}",report_type):
+            raise ValueError("invalid report type")
+        context = {"report_type": report_type}
     return {"schema":"money_flow_delivery_receipt_v1","source":source,"kind":kind,
             "trade_day":day,"retry":retry,"offset":offset,"total":total,"symbol":symbol,
             "signal_at":signal_at,"published_at":pub,"context":context,"messages":messages}

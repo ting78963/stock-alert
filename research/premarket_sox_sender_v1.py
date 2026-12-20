@@ -28,4 +28,12 @@ def send_premarket_flex(card, opener=urllib.request.urlopen):
         # LINE already accepted this retry key; persist the local sent marker.
         if exc.code != 409 or not exc.headers or not exc.headers.get('x-line-accepted-request-id'):
             raise
+    else:
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            from money_flow_extra_receipt_v1 import capture_report
+            capture_report(report_type="premarket", day=datetime.now(ZoneInfo("Asia/Taipei")).date().isoformat(), retry=retry, messages=messages)
+        except Exception:
+            print("[MONEY FLOW RECEIPT FAIL] premarket adapter", flush=True)
     return True

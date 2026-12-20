@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
 KINDS = {"signal", "eod"}
-SOURCES = {"P1", "A", "B", "C", "VCP", "F15"}
+SOURCES = {"P1", "A", "B", "C", "VCP", "F15", "AI", "RPT"}
 
 def stamp(value):
     d = datetime.fromisoformat(value) if isinstance(value, str) else value

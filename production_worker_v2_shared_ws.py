@@ -822,6 +822,16 @@ def daily_history_maintenance_loop():
                                 req=urllib.request.Request("https://api.line.me/v2/bot/message/push",data=body,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST")
                                 with urllib.request.urlopen(req,timeout=10) as response:
                                     if response.status!=200: raise RuntimeError("LINE push unsuccessful")
+                                try:
+                                    import uuid, hashlib
+                                    from money_flow_extra_receipt_v1 import capture_report
+                                    if os.environ.get("MONEY_FLOW_EXTRA_RECEIPTS_ENABLED") == "1":
+                                        receipt_key=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                                            "money-flow-daily-maintenance:"+day+":"+hashlib.sha256(json.dumps(json.loads(body)["messages"],sort_keys=True,ensure_ascii=False).encode()).hexdigest()))
+                                        capture_report(report_type="daily_data_maintenance",day=day,
+                                                       retry=receipt_key,messages=json.loads(body)["messages"])
+                                except Exception:
+                                    print("[MONEY FLOW RECEIPT FAIL] daily maintenance adapter",flush=True)
                                 notified_day=day
                                 notified_at=now_tpe().isoformat()
                                 state_dir.mkdir(parents=True,exist_ok=True)

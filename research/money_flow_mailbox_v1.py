@@ -115,7 +115,7 @@ class Mailbox:
     def acknowledge(self,ack):
         if set(ack)!={"status","transfer_id","digest"} or ack["status"]!="ACK":
             raise ValueError("invalid local acknowledgement")
-        if not re.fullmatch(r"(B|VCP|F15):[0-9a-f-]{36}",ack["transfer_id"]) or not re.fullmatch(r"[0-9a-f]{64}",ack["digest"]):
+        if not re.fullmatch(r"(B|VCP|F15|AI|RPT):[0-9a-f-]{36}",ack["transfer_id"]) or not re.fullmatch(r"[0-9a-f]{64}",ack["digest"]):
             raise ValueError("invalid acknowledgement identity")
         p=self._params(ack["transfer_id"],ack["digest"])
         status,rows=self.call("PATCH",{**p,"acked_at":"is.null"},
