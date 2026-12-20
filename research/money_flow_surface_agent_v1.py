@@ -141,7 +141,46 @@ def run_loop(root,factory,*,sleep=time.sleep,pull=pull_pending,rounds=None):
         if rounds is None or completed<rounds:sleep(delay)
 
 
-def install_task(root):
+
+def run_with_collection(root, factory):
+    """Opt-in local collector; relay failures and research failures are independent."""
+    from datetime import timezone
+    from money_flow_surface_collect_v1 import open_collector
+    collector=provider=mb=None
+    next_pull=0.0
+    failures=0
+    try:
+        while True:
+            now=time.monotonic()
+            if now>=next_pull:
+                try:
+                    if mb is None:mb=factory()
+                    result=pull_pending(root,mb.fetch,mb.acknowledge,limit=20)
+                    failures=0
+                    delay=2 if result["status"]=="LIMIT" else 30
+                    heartbeat(root,"HEALTHY",count=result["acknowledged"],delay=delay)
+                except Exception:
+                    mb=None;failures=min(failures+1,5)
+                    delay=min(300,30*2**(failures-1))
+                    heartbeat(root,"RETRY_WAIT",delay=delay)
+                next_pull=time.monotonic()+delay
+            try:
+                if collector is None:
+                    collector,provider=open_collector(root)
+                status=collector.step(datetime.now(timezone.utc),provider)
+            except Exception:
+                status="collector_unavailable"
+            try:
+                atomic_json(root/"collector.status.json",{
+                    "status":status,"updated_at":datetime.now(timezone.utc).isoformat()})
+            except OSError:
+                pass  # Optional status must not terminate receipt processing.
+            time.sleep(2 if status=="page_saved" else 30)
+    finally:
+        if collector is not None:collector.close()
+        if provider is not None:provider.close()
+
+def install_task(root, *, collect=False):
     if os.name!="nt":raise OSError("Windows required")
     local_app(root)
     load(root) # verify same-user DPAPI decryption before scheduling
@@ -149,12 +188,13 @@ def install_task(root):
     if not pythonw.is_file():raise ValueError("pythonw not installed")
     script=Path(__file__).resolve()
     env={**os.environ,"MF_TASK_PYTHON":str(pythonw),"MF_TASK_SCRIPT":str(script),
-         "MF_TASK_ROOT":str(root),"MF_TASK_CWD":str(script.parents[1])}
+         "MF_TASK_ROOT":str(root),"MF_TASK_CWD":str(script.parents[1]),
+         "MF_TASK_COLLECT":" --collect" if collect else ""}
     # No credential in Task Scheduler args, environment or command line.
     cmd=r"""
 $ErrorActionPreference='Stop'
 $who=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action=New-ScheduledTaskAction -Execute $env:MF_TASK_PYTHON -Argument ('"'+$env:MF_TASK_SCRIPT+'" run --root "'+$env:MF_TASK_ROOT+'"') -WorkingDirectory $env:MF_TASK_CWD
+$action=New-ScheduledTaskAction -Execute $env:MF_TASK_PYTHON -Argument ('"'+$env:MF_TASK_SCRIPT+'" run --root "'+$env:MF_TASK_ROOT+'"'+$env:MF_TASK_COLLECT) -WorkingDirectory $env:MF_TASK_CWD
 $trigger=New-ScheduledTaskTrigger -AtLogOn -User $who
 $principal=New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Limited
 $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
@@ -169,16 +209,22 @@ Start-ScheduledTask -TaskName 'MoneyFlowResearch-Relay'
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=("configure","run","install","status"))
+    p.add_argument("action",choices=("configure","run","install","status","configure-collector"))
     p.add_argument("--root")
+    p.add_argument("--collect",action="store_true")
+    p.add_argument("--quota-evidence")
     args=p.parse_args()
     try:
         root=root_path(args.root)
         if args.action=="configure":
             with exclusive(root):configure(root)
             print("RELAY_PROFILE_OK")
+        elif args.action=="configure-collector":
+            if not args.quota_evidence:raise ValueError("quota evidence required")
+            from money_flow_surface_collect_v1 import configure
+            configure(root,args.quota_evidence);print("COLLECTOR_PROFILE_OK")
         elif args.action=="install":
-            install_task(root);print("RELAY_TASK_REGISTERED")
+            install_task(root,collect=args.collect);print("RELAY_TASK_REGISTERED")
         elif args.action=="status":
             print((root/STATUS).read_text(encoding="utf-8"))
         else:
@@ -186,7 +232,10 @@ def main():
                 local_app(root)
                 cfg,pw=load(root)
                 heartbeat(root,"STARTING")
-                run_loop(root,mailbox_factory(cfg,pw))
+                if args.collect:
+                    run_with_collection(root,mailbox_factory(cfg,pw))
+                else:
+                    run_loop(root,mailbox_factory(cfg,pw))
     except KeyboardInterrupt:
         return
     except Exception:

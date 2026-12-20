@@ -256,7 +256,12 @@ def make_read_app(path, *, bearer):
             if route=="chart":
                 from money_flow_chart_v1 import read_chart
                 if "limit" in q: raise ValueError("chart does not use limit")
-                return reply("200 OK",read_chart(path,symbol=q["symbol"][0],day=q["day"][0],cutoff=q.get("cutoff",[None])[0]))
+                chart=read_chart(path,symbol=q["symbol"][0],day=q["day"][0],cutoff=q.get("cutoff",[None])[0])
+                # Separate provisional observations from independently verified points.
+                from money_flow_surface_collect_v1 import observed_series
+                cutoff=q.get("cutoff",[None])[0] or datetime.now(timezone.utc)
+                chart["observed_series"]=observed_series(path,symbol=q["symbol"][0],day=q["day"][0],cutoff=cutoff)
+                return reply("200 OK",chart)
             if "cutoff" in q and route!="signals": raise ValueError("cutoff not supported for route")
             rows=read_view(path,route,q["day"][0],q.get("symbol",[None])[0],int(q.get("limit",["50"])[0]),cutoff=q.get("cutoff",[None])[0])
             if route=="signals":

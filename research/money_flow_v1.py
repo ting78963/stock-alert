@@ -165,6 +165,13 @@ class Trend:
         self.symbol = None
 
     def push(self,minute,value,as_of=None):
+        return self._push(minute,value,as_of,observed=False)
+
+    def push_observed(self,minute,value,as_of=None):
+        """Separate provisional engine for observed trades; never asserts Coverage."""
+        return self._push(minute,value,as_of,observed=True)
+
+    def _push(self,minute,value,as_of,*,observed):
         if not aligned(minute):
             raise ValueError("aligned minute required")
         as_of = as_of or minute+MINUTE
@@ -173,12 +180,19 @@ class Trend:
         if self.minutes and minute <= self.minutes[-1][0]:
             raise ValueError("minutes must be strictly increasing")
         if value is not None:
-            proof = value.get("coverage")
-            if not isinstance(proof,Coverage) or proof.minute != minute or proof.observed_at > as_of:
-                raise ValueError("verified available minute required")
-            if self.symbol is not None and self.symbol != proof.symbol:
+            if observed:
+                symbol=value.get("symbol")
+                known=value.get("observed_at")
+                if not symbol or not aware(known) or known > as_of or known < minute:
+                    raise ValueError("observed minute required")
+            else:
+                proof = value.get("coverage")
+                if not isinstance(proof,Coverage) or proof.minute != minute or proof.observed_at > as_of:
+                    raise ValueError("verified available minute required")
+                symbol=proof.symbol
+            if self.symbol is not None and self.symbol != symbol:
                 raise ValueError("mixed symbols")
-            self.symbol = proof.symbol
+            self.symbol = symbol
         if self.minutes and minute != self.minutes[-1][0]+MINUTE:
             self.minutes.append((minute-MINUTE,None))
         self.minutes.append((minute,value))
@@ -239,19 +253,26 @@ class ResearchStore:
         return t.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
     def save(self,trade):
+        with self.db:
+            return self._save(trade)
+
+    def save_many(self,trades):
+        with self.db:
+            return sum(self._save(trade) for trade in trades)
+
+    def _save(self,trade):
         key=(trade.symbol,str(trade.key[1]),trade.serial,trade.revision)
         values=(self.stamp(trade.traded_at),self.stamp(trade.observed_at),
                 str(trade.price),trade.shares,trade.side)
-        with self.db:
-            row=self.db.execute("SELECT traded,observed,price,shares,side FROM observations WHERE symbol=? AND day=? AND serial=? AND revision=?",key).fetchone()
-            if row:
-                if (row[0],row[2],row[3],row[4])!=(values[0],values[2],values[3],values[4]):
-                    raise ValueError("conflicting revision")
-                return False
-            prev=self.db.execute("SELECT revision,observed FROM observations WHERE symbol=? AND day=? AND serial=? ORDER BY revision DESC LIMIT 1",key[:3]).fetchone()
-            if prev and (key[3]<=prev[0] or values[1]<prev[1]):
-                raise ValueError("out-of-order correction")
-            self.db.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?)",key+values)
+        row=self.db.execute("SELECT traded,observed,price,shares,side FROM observations WHERE symbol=? AND day=? AND serial=? AND revision=?",key).fetchone()
+        if row:
+            if (row[0],row[2],row[3],row[4])!=(values[0],values[2],values[3],values[4]):
+                raise ValueError("conflicting revision")
+            return False
+        prev=self.db.execute("SELECT revision,observed FROM observations WHERE symbol=? AND day=? AND serial=? ORDER BY revision DESC LIMIT 1",key[:3]).fetchone()
+        if prev and (key[3]<=prev[0] or values[1]<prev[1]):
+            raise ValueError("out-of-order correction")
+        self.db.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?,?)",key+values)
         return True
 
     def cover(self,proof):
