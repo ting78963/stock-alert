@@ -182,6 +182,11 @@ def send(report,retry_scope="daily"):
    with urllib.request.urlopen(req,timeout=20) as r:status=r.status;msgbody=r.read().decode(errors="replace")
   except urllib.error.HTTPError as e:raise RuntimeError(f"F15 LINE HTTP {e.code}: "+e.read().decode(errors="replace")[:800]) from e
   if status!=200:raise RuntimeError(f"F15 LINE status {status}: {msgbody[:500]}")
+  if os.getenv("MONEY_FLOW_RECEIPT_DIR"):
+   try:
+    from money_flow_delivery_receipt_v1 import capture_if_enabled
+    capture_if_enabled(source="F15",kind="eod",day=report["date"],retry=retry,messages=[msg],offset=i-1,total=len(msgs))
+   except Exception:print("[MONEY FLOW RECEIPT FAIL] adapter",flush=True)
 def reg():
  p=OUT/"sent_registry.json"
  if not p.exists():return p,{"schema":"f15_sent_v1","dates":{}}
