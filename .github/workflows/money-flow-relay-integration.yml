@@ -34,3 +34,5 @@ jobs:
           test_money_flow_original_receipts_v1 test_money_flow_render_relay_v1
           test_money_flow_surface_agent_v1 test_money_flow_handoff_v1
           test_money_flow_publisher_once_v1 test_money_flow_mailbox_v1
+          test_money_flow_history_view_v1
+          tests.test_monthly_maintenance_retry_report tests.test_premarket_sox_sender_v1
