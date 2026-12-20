@@ -142,22 +142,32 @@ class SurfaceCollector:
             return "disk_guard"
         day = now.astimezone(TPE).date().isoformat()
         db = self.pipeline.db
-        # All original delivered signal types can start Surface research.
-        # Preserve each event in Archive; one queue entry per stock/day.
-        db.execute("""INSERT OR IGNORE INTO flow_jobs(day,symbol,event_id,available,state)
+        # Only actual B receipts start money-flow research (P1/A/B/C are
+        # classifications inside B). VCP receipts remain in the archive.
+        # Reconcile any older VCP-seeded job with the first received B event.
+        db.execute("""INSERT INTO flow_jobs(day,symbol,event_id,available,state)
             SELECT trade_day,symbol,event_id,received_at,'pending' FROM events
             WHERE trade_day=? AND kind='signal' AND symbol IS NOT NULL
-              AND source IN ('P1','A','B','C','VCP') AND received_at<=?
-            ORDER BY received_at,event_id""",(day,stamp(now)))
+              AND source='B' AND received_at<=?
+            ORDER BY received_at,event_id
+            ON CONFLICT(day,symbol) DO UPDATE SET
+              event_id=excluded.event_id,available=excluded.available
+            WHERE NOT EXISTS (
+              SELECT 1 FROM events e WHERE e.event_id=flow_jobs.event_id
+                AND e.source='B' AND e.kind='signal'
+                AND e.trade_day=flow_jobs.day AND e.symbol=flow_jobs.symbol
+            )""",(day,stamp(now)))
         # Only real, already received signal intents; no future events.
         row = db.execute("""SELECT j.symbol, c.offset, c.last_market_us
             FROM flow_jobs j LEFT JOIN surface_flow_cursor c
               ON c.day=j.day AND c.symbol=j.symbol
-            WHERE j.day=? AND j.available<=?
+            JOIN events e ON e.event_id=j.event_id AND e.source='B'
+              AND e.kind='signal' AND e.trade_day=j.day AND e.symbol=j.symbol
+            WHERE j.day=? AND j.available<=? AND e.received_at<=?
               AND (c.last_attempt IS NULL OR c.last_attempt<=?
                    OR (c.status='page_saved' AND c.last_attempt<=?))
             ORDER BY COALESCE(c.last_attempt,''), j.available, j.symbol LIMIT 1""",
-            (day, stamp(now), stamp(now-timedelta(seconds=30)), stamp(now-timedelta(seconds=2)))).fetchone()
+            (day, stamp(now), stamp(now), stamp(now-timedelta(seconds=30)), stamp(now-timedelta(seconds=2)))).fetchone()
         if not row:
             return "idle"
         symbol, offset, last = row["symbol"], row["offset"] or 0, row["last_market_us"]
@@ -309,3 +319,4 @@ def open_collector(root):
         provider.close()
         raise
     return collector, provider
+
