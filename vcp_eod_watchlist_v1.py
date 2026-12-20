@@ -1,5 +1,6 @@
 """Read-only EOD VCP classification; no production track, network or handoff."""
 import math
+import os
 
 def classify(selector, symbol, bars):
     # Same minimum history as live A: 60 prior sessions plus current session.
@@ -200,6 +201,12 @@ def send_once(result, marker):
             with urllib.request.urlopen(req,timeout=15) as response:
                 if response.status!=200:
                     raise RuntimeError("LINE push failed")
+            if os.getenv("MONEY_FLOW_RECEIPT_DIR"):
+                try:
+                    from money_flow_delivery_receipt_v1 import capture_if_enabled
+                    capture_if_enabled(source="VCP",kind="eod",day=result["day"],retry=retry,messages=messages[offset:offset+5],offset=offset,total=len(messages))
+                except Exception:
+                    print("[MONEY FLOW RECEIPT FAIL] adapter",flush=True)
         except urllib.error.HTTPError as exc:
             if exc.code!=409 or not exc.headers.get("x-line-accepted-request-id"):
                 raise

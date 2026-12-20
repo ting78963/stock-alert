@@ -927,6 +927,8 @@ def main():
     send_one_time_maintenance_test()
     preflight();STATE_ROOT.mkdir(parents=True,exist_ok=True);f14_bootstrap(now_tpe().date().isoformat());
     _restart_post_boot_check()
+    from money_flow_worker_bridge_v1 import start_if_enabled
+    start_if_enabled(STATE_ROOT)
     threading.Thread(target=f10_maintenance_loop,name="f10-maint",daemon=True).start();threading.Thread(target=daily_history_maintenance_loop,name="a-daily-maint",daemon=True).start();wait_session()
     threading.Thread(target=serve,daemon=True).start()
     threading.Thread(target=ws_control_loop,name="b-ws-control",daemon=True).start()

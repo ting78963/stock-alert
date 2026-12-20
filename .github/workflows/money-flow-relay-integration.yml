@@ -1,0 +1,36 @@
+name: Money flow relay integration
+on:
+  pull_request:
+    paths:
+      - 'money_flow_worker_bridge_v1.py'
+      - 'money_flow_delivery_receipt_v1.py'
+      - 'production_worker_v2_shared_ws.py'
+      - 'a_vcp_line_notify_v1.py'
+      - 'f15_eod_signal_report.py'
+      - 'vcp_eod_watchlist_v1.py'
+      - 'research/money_flow_*.py'
+      - 'research/test_money_flow_*.py'
+      - 'tests/test_money_flow_worker_bridge_v1.py'
+      - 'test_money_flow_original_receipts_v1.py'
+      - '.github/workflows/money-flow-relay-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Offline relay and receipt contracts
+        env:
+          PYTHONPATH: '.:research'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: >-
+          python -m unittest tests.test_money_flow_worker_bridge_v1
+          test_money_flow_original_receipts_v1 test_money_flow_render_relay_v1
+          test_money_flow_surface_agent_v1 test_money_flow_handoff_v1
+          test_money_flow_publisher_once_v1 test_money_flow_mailbox_v1
