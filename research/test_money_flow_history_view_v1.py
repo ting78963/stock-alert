@@ -36,6 +36,17 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(reader.stock_cards(DAY,"2330")["recognition"],[])
             self.assertEqual(reader.events(DAY)[0]["flex"],CARD)
 
+    def test_ai_research_is_not_a_recognition_or_tracking_intent(self):
+        r=make_receipt(source="AI",kind="research",day="2026-12-17",retry=IDS[0],
+            messages=[CARD],event={"stock_id":"2330","name":"台積電"},published_at=PUB)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"a.sqlite"
+            ar=Archive(path);receive(ar,pack("DELIVERY",r))
+            self.assertEqual(ar.tracking_intents(),[]);ar.close()
+            cards=HistoryReader(path).stock_cards("2026-12-17","2330")
+            self.assertEqual(len(cards["topic"]),1)
+            self.assertEqual(cards["recognition"],[])
+
     def test_invalid_report_context_rejected(self):
         r=make_receipt(source="RPT",kind="eod",day=DAY,retry=IDS[0],
             messages=[CARD],report_type="premarket",published_at=PUB)

@@ -35,7 +35,7 @@ def _signal_time(day, value):
 
 def make_receipt(*, source, kind, day, retry, messages, offset=0, total=1,
                  event=None, published_at=None, report_type=None):
-    if (source, kind) not in {("VCP","signal"), ("VCP","eod"), ("F15","eod"), ("AI","signal"), ("RPT","eod")}:
+    if (source, kind) not in {("VCP","signal"), ("VCP","eod"), ("F15","eod"), ("AI","signal"), ("AI","research"), ("RPT","eod")}:
         raise ValueError("unsupported delivery")
     if date.fromisoformat(day).isoformat() != day or str(uuid.UUID(retry)) != retry:
         raise ValueError("invalid delivery identity")
@@ -58,6 +58,12 @@ def make_receipt(*, source, kind, day, retry, messages, offset=0, total=1,
         if signal_at > pub:
             raise ValueError("future recognition time")
         context = {k:event[k] for k in ("name","pivot","price","change_pct","vol_ratio","volume_zhang","recognition_time") if k in event}
+    if source == "AI" and kind == "research":
+        import re
+        if not isinstance(event,dict) or not isinstance(event.get("stock_id"),str) or not re.fullmatch(r"[0-9A-Z]{4,8}",event["stock_id"]):
+            raise ValueError("invalid research identity")
+        symbol = event["stock_id"]
+        context = {k:event[k] for k in ("name","recognition_time") if k in event}
     if source == "RPT":
         import re
         if not isinstance(report_type,str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}",report_type):

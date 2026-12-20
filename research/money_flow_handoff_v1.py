@@ -41,7 +41,7 @@ def pack(kind,record):
     elif kind=="DELIVERY":
         if set(record)!=LINE_FIELDS or record["schema"]!="money_flow_delivery_receipt_v1":
             raise ValueError("invalid delivery receipt fields")
-        if (record["source"],record["kind"]) not in {("VCP","signal"),("VCP","eod"),("F15","eod"),("AI","signal"),("RPT","eod")}:
+        if (record["source"],record["kind"]) not in {("VCP","signal"),("VCP","eod"),("F15","eod"),("AI","signal"),("AI","research"),("RPT","eod")}:
             raise ValueError("invalid delivery source")
         if record["source"] == "RPT":
             import re

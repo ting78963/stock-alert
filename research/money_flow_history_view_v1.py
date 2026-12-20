@@ -56,7 +56,7 @@ class HistoryReader:
         with closing(self._connect()) as db:
             db.row_factory=sqlite3.Row
             rows=db.execute("""SELECT event_id,source,kind,signal_at,published_at,received_at,flex_json
-                FROM events WHERE trade_day=? AND symbol=? AND kind='signal'
+                FROM events WHERE trade_day=? AND symbol=? AND kind IN ('signal','research')
                 AND source IN ('B','P1','A','C','VCP','AI')
                 ORDER BY signal_at,received_at,event_id""",(day,symbol)).fetchall()
         result={"recognition":[],"topic":[]}

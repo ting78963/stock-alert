@@ -8,7 +8,7 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
-KINDS = {"signal", "eod"}
+KINDS = {"signal", "eod", "research"}
 SOURCES = {"P1", "A", "B", "C", "VCP", "F15", "AI", "RPT"}
 
 def stamp(value):
@@ -52,7 +52,7 @@ class Archive:
         # module does not send it or reconstruct a missing historical card.
         if not isinstance(event_id, str) or not event_id.strip() or source not in SOURCES or kind not in KINDS:
             raise ValueError("invalid event identity")
-        if kind == "signal" and (not isinstance(symbol, str) or not symbol.strip()):
+        if kind in {"signal", "research"} and (not isinstance(symbol, str) or not symbol.strip()):
             raise ValueError("signal symbol required")
         if symbol is not None and (not isinstance(symbol, str) or not symbol.strip()):
             raise ValueError("invalid symbol")
