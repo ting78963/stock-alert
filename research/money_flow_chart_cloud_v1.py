@@ -9,14 +9,12 @@ import sqlite3
 import time
 from urllib.request import Request, build_opener
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 from money_flow_surface_agent_v1 import load, mailbox_factory
 from money_flow_windows_v1 import root_path
 from money_flow_chart_v1 import read_chart
 from money_flow_surface_collect_v1 import observed_series
 from money_flow_mailbox_v1 import NoRedirect
 
-TPE=ZoneInfo("Asia/Taipei")
 def projection(path,symbol,day,cutoff):
     verified=read_chart(path,symbol=symbol,day=day,cutoff=cutoff)["items"]
     observed=observed_series(path,symbol=symbol,day=day,cutoff=cutoff)
@@ -27,12 +25,15 @@ def projection(path,symbol,day,cutoff):
     last=use[-1];status="complete" if valid else "UNVERIFIED"
     field="cumulative_net" if valid else "observed_cumulative_net"
     summary={"status":status,"price":last.get("price"),"known":len(use),
-      "large":last["groups"]["large"].get(field),"small":last["groups"]["small"].get(field)}
+      "large":last["groups"]["large"].get(field),"small":last["groups"]["small"].get(field),
+      "large_trend":(last["groups"]["large"].get("trend") or {}).get("state"),
+      "small_trend":(last["groups"]["small"].get("trend") or {}).get("state")}
     return {"trade_day":day,"symbol":symbol,"observed_at":cutoff.isoformat(),
        "series":{"items":verified,"observed_series":observed,"summary":summary}}
 
 def revisions(path):
-    with sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True) as db:
+    from contextlib import closing
+    with closing(sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
         tables={r[0] for r in db.execute("select name from sqlite_master where type='table'")}
         result={}
         for table,ts in (("surface_minute_provisional","observed"),("flow_group_chart","cutoff")):
@@ -55,7 +56,7 @@ def publish(mb,row):
 
 def run_round(path,mb,seen,limit=5,*,send=publish,now=lambda:datetime.now(timezone.utc)):
     count=0
-    for (day,symbol),rev in sorted(revisions(path).items(),key=lambda item:item[1],reverse=True):
+    for (day,symbol),rev in sorted(revisions(path).items(),key=lambda item:(seen.get(item[0],""),item[1])):
         if seen.get((day,symbol))==rev:continue
         if count>=limit:break
         cutoff=now()
