@@ -60,7 +60,22 @@ class HistoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ar=Archive(Path(tmp)/"a.sqlite")
             receive(ar,pack("DELIVERY",r))
-            self.assertEqual(len(ar.tracking_intents()),1)
+            self.assertEqual(len(ar.tracking_intents()),0)
+            self.assertEqual(len(ar.events_as_of(DAY,datetime.now(timezone.utc))),1)
+            ar.close()
+
+    def test_vcp_then_b_creates_only_b_tracking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ar=Archive(Path(tmp)/"a.sqlite")
+            common=dict(kind="signal",symbol="6166",signal_at=PUB,received_at=PUB,flex=CARD)
+            ar.capture(event_id="v",source="VCP",**common)
+            self.assertEqual(ar.tracking_intents(),[])
+            # Simulate an old VCP-only intent without altering the archived card.
+            ar.db.execute("INSERT INTO tracking VALUES (?,?,?,?)",(DAY,"6166","v",PUB))
+            self.assertEqual(ar.tracking_intents(),[])
+            ar.capture(event_id="b",source="B",**common)
+            self.assertEqual([r["first_event_id"] for r in ar.tracking_intents()],["b"])
+            self.assertEqual(ar.db.execute("SELECT COUNT(*) FROM events").fetchone()[0],2)
             ar.close()
 
     def test_missing_database_not_created(self):
