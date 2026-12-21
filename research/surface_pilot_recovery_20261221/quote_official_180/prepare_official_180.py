@@ -35,7 +35,25 @@ def chart(s):
 def tests(s):
     start = s.index("    def test_estimate_all_sizes")
     end = s.index("    def test_budget_shares", start)
-    s = s[:start] + s[end:]
+    test = """    def test_trade_data_does_not_generate_inner_outer_estimate(self):
+        day="2026-12-22";at=datetime.fromisoformat(day+"T09:01:00+08:00");known=at+timedelta(seconds=60)
+        self.collector.store.save(Trade("3005","1",at,known,Decimal("110"),1000,"buy"))
+        project_minute(self.db,"3005",at,known)
+        class FixedDatetime(datetime):
+            @classmethod
+            def now(cls,tz=None):
+                return known.astimezone(tz) if tz else known.replace(tzinfo=None)
+        with patch("money_flow_chart_v1.datetime",FixedDatetime),patch("money_flow_surface_collect_v1.datetime",FixedDatetime):
+            row=cloud.projection(self.path,"3005",day,known)
+            self.assertIsNotNone(row)
+            self.assertNotIn("side_estimate",row["series"])
+            self.assertNotIn("raw_quotes",row["series"])
+            q.save(self.db,{**body(at),"date":day},"3005",day,known)
+            row=cloud.projection(self.path,"3005",day,known)
+            self.assertEqual(row["series"]["raw_quotes"][0]["ask"],400)
+            self.assertNotIn("side_estimate",row["series"])
+"""
+    s = s[:start] + test + s[end:]
     s = s.replace("seconds=299", "seconds=179").replace("seconds=300", "seconds=180")
     return s
 edit("money_flow_quote_live_v3.py", quote)
@@ -55,3 +73,4 @@ compile(installer, "install_surface_quote_official_180.py", "exec")
 (root / "surface-quote-official-180-overlay.json").write_text(json.dumps(bundle,ensure_ascii=False,indent=2),encoding="utf-8")
 (root / "install_surface_quote_official_180.py").write_text(installer,encoding="utf-8")
 print("PREPARED; run installer check and isolated test before apply")
+
