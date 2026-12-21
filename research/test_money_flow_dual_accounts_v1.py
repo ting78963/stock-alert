@@ -47,3 +47,18 @@ class DualAccountsTests(unittest.TestCase):
                 db.execute("CREATE TABLE unrelated(x)")
             with self.assertRaises(ValueError):
                 DualAccounts(capital_cents=100000000,research_dir=root)
+
+    def test_session_audit_survives_restart(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            a=DualAccounts(capital_cents=100000000,research_dir=root)
+            a.record_session("DOTA","2026-12-22","a"*64,"MISSING",{"reason":"fixture"})
+            a.record_session("DOTB","2026-12-22","a"*64,"NO_TRADE",{"reason":"fixture"})
+            a.close()
+            b=DualAccounts(capital_cents=100000000,research_dir=root)
+            try:
+                self.assertEqual(b.missing_sessions(["2026-12-22"]),[])
+                with self.assertRaises(ValueError):
+                    b.record_session("DOTA","2026-12-22","a"*64,"COMPLETED",{"reason":"rewrite"})
+            finally:
+                b.close()
