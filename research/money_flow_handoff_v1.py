@@ -41,9 +41,14 @@ def pack(kind,record):
     elif kind=="DELIVERY":
         if set(record)!=LINE_FIELDS or record["schema"]!="money_flow_delivery_receipt_v1":
             raise ValueError("invalid delivery receipt fields")
-        if (record["source"],record["kind"]) not in {("VCP","signal"),("VCP","eod"),("F15","eod")}:
+        if (record["source"],record["kind"]) not in {("VCP","signal"),("VCP","eod"),("F15","eod"),("AI","signal"),("AI","research"),("RPT","eod")}:
             raise ValueError("invalid delivery source")
-        if not isinstance(record["context"],dict) or set(record["context"])-VCP_CONTEXT or (
+        if record["source"] == "RPT":
+            import re
+            ctx=record["context"]
+            if not isinstance(ctx,dict) or set(ctx)!={"report_type"} or not isinstance(ctx["report_type"],str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}",ctx["report_type"]):
+                raise ValueError("invalid report context")
+        elif not isinstance(record["context"],dict) or set(record["context"])-VCP_CONTEXT or (
             record["kind"]=="eod" and record["context"]):
             raise ValueError("invalid receipt context")
         payload=record.copy();retry=record["retry"];source=record["source"]

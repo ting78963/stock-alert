@@ -118,6 +118,12 @@ def send_flex(card: dict, environ=None, sender=urlopen) -> None:
         code = getattr(exc, "code", None)
         print(f"[MARKET DATA LINE] failure type={type(exc).__name__} http_status={code if isinstance(code, int) else '-'}", flush=True)
         raise ChipMaintenanceError("line_transport_failure") from None
+    try:
+        from money_flow_extra_receipt_v1 import capture_report
+        report_type="chip_revenue_maintenance" if "籌碼與基本面資料維護" in card.get("altText", "") else "chip_maintenance"
+        capture_report(report_type=report_type,day=card.get("altText", "")[:10],retry=retry,messages=[card])
+    except Exception:
+        print("[MONEY FLOW RECEIPT FAIL] market data adapter",flush=True)
 
 
 def daily_tick(now: datetime | None = None, *, state_path: str | Path,

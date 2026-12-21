@@ -8,8 +8,8 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 TPE = ZoneInfo("Asia/Taipei")
-KINDS = {"signal", "eod"}
-SOURCES = {"P1", "A", "B", "C", "VCP", "F15"}
+KINDS = {"signal", "eod", "research"}
+SOURCES = {"P1", "A", "B", "C", "VCP", "F15", "AI", "RPT"}
 
 def stamp(value):
     d = datetime.fromisoformat(value) if isinstance(value, str) else value
@@ -52,7 +52,7 @@ class Archive:
         # module does not send it or reconstruct a missing historical card.
         if not isinstance(event_id, str) or not event_id.strip() or source not in SOURCES or kind not in KINDS:
             raise ValueError("invalid event identity")
-        if kind == "signal" and (not isinstance(symbol, str) or not symbol.strip()):
+        if kind in {"signal", "research"} and (not isinstance(symbol, str) or not symbol.strip()):
             raise ValueError("signal symbol required")
         if symbol is not None and (not isinstance(symbol, str) or not symbol.strip()):
             raise ValueError("invalid symbol")
@@ -94,7 +94,11 @@ class Archive:
             self.db.execute("INSERT INTO events (event_id,source,kind,trade_day,symbol,signal_at,received_at,digest,flex_json,published_at,context_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                             (event_id,source,kind,day,symbol,event_time,arrival,digest,payload,published,context_json))
             new_intent = False
-            if kind == "signal" and source in {"B","VCP"}:
+            if kind == "signal" and source == "B":
+                # VCP is archived without requesting money-flow collection.
+                # A legacy VCP intent must not prevent a later B signal.
+                self.db.execute("""DELETE FROM tracking WHERE trade_day=? AND symbol=?
+                    AND first_event_id IN (SELECT event_id FROM events WHERE source='VCP')""",(day,symbol))
                 cur = self.db.execute("INSERT OR IGNORE INTO tracking VALUES (?,?,?,?)",
                                       (day,symbol,event_id,arrival))
                 new_intent = cur.rowcount == 1
@@ -119,4 +123,4 @@ class Archive:
 
     def tracking_intents(self):
         return [dict(x) for x in self.db.execute(
-            "SELECT * FROM tracking ORDER BY created_at,trade_day,symbol")]
+            "SELECT t.* FROM tracking t JOIN events e ON e.event_id=t.first_event_id WHERE e.source='B' ORDER BY t.created_at,t.trade_day,t.symbol")]

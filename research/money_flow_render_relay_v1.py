@@ -51,7 +51,7 @@ def receipt_groups(root, start, today):
     for i, path in enumerate(root.iterdir(), 1):
         if i > MAX_RECEIPTS:
             raise ValueError("receipt journal exceeded audit bound")
-        if not re.fullmatch(r"(VCP|F15)-[0-9a-f-]{36}\.json", path.name):
+        if not re.fullmatch(r"(VCP|F15|AI|RPT)-[0-9a-f-]{36}\.json", path.name):
             continue
         try:
             if path.is_symlink() or not path.is_file():
