@@ -2,18 +2,32 @@
 Reuse PaperLedger accounting; do not bypass its existing evidence checks.
 """
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from money_flow_paper_v1 import PaperLedger
 from money_flow_dual_replay_v1 import ACCOUNTS, signal_age, require_date
 
 class DualAccounts:
-    def __init__(self, *, capital_cents):
-        self._db = sqlite3.connect(":memory:")
+    def __init__(self, *, capital_cents, research_dir=None):
+        # Explicit isolated directory; never accept an existing production DB.
+        target = ":memory:"
+        if research_dir is not None:
+            root = Path(research_dir).resolve()
+            root.mkdir(parents=True, exist_ok=True)
+            target = root / "dot-dual-offline-v1.sqlite3"
+            if target.is_symlink():
+                raise ValueError("symlink database forbidden")
+            if target.exists():
+                with sqlite3.connect(target.as_uri()+"?mode=ro", uri=True) as probe:
+                    if probe.execute("PRAGMA application_id").fetchone()[0] != 0x444F5431:
+                        raise ValueError("not a dual research database")
+        self._db = sqlite3.connect(target)
+        self._db.execute("PRAGMA application_id=1146049585")
         self._db.row_factory = sqlite3.Row
         archive = SimpleNamespace(db=self._db)
         self._accounts = {name: PaperLedger(archive, None, account=name,
             capital_cents=capital_cents, mode="offline_replay") for name in ACCOUNTS}
-        self._db.execute("""CREATE TABLE signal_anchors (
+        self._db.execute("""CREATE TABLE IF NOT EXISTS signal_anchors (
             account TEXT NOT NULL, signal_id TEXT NOT NULL, signal_day TEXT NOT NULL,
             PRIMARY KEY(account,signal_id))""")
         self._db.commit()
