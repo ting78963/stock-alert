@@ -25,3 +25,25 @@ class DualAccountsTests(unittest.TestCase):
 
     def test_empty_performance(self):
         self.assertEqual(self.a.performance("DOTB")["simulated_fills"],0)
+
+    def test_restart_preserves_anchor(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            a = DualAccounts(capital_cents=100000000,research_dir=root)
+            a.anchor("DOTA","s","2026-12-18")
+            a.close()
+            b = DualAccounts(capital_cents=100000000,research_dir=root)
+            try:
+                self.assertEqual(b.age("DOTA","s","2026-12-21",["2026-12-18","2026-12-21"]),1)
+                self.assertEqual(b.state("DOTB")["cash_cents"],100000000)
+            finally:
+                b.close()
+
+    def test_unrelated_db_rejected(self):
+        import tempfile, sqlite3
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            with sqlite3.connect(Path(root)/"dot-dual-offline-v1.sqlite3") as db:
+                db.execute("CREATE TABLE unrelated(x)")
+            with self.assertRaises(ValueError):
+                DualAccounts(capital_cents=100000000,research_dir=root)
