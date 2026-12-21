@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from money_flow_paper_v1 import PaperLedger
+from money_flow_dual_session_v1 import SessionAudit
 from money_flow_dual_replay_v1 import ACCOUNTS, signal_age, require_date
 
 class DualAccounts:
@@ -31,6 +32,13 @@ class DualAccounts:
             account TEXT NOT NULL, signal_id TEXT NOT NULL, signal_day TEXT NOT NULL,
             PRIMARY KEY(account,signal_id))""")
         self._db.commit()
+        self._audit = SessionAudit(self._db)
+
+    def record_session(self, account, day, strategy_hash, status, detail):
+        return self._audit.record(account, day, strategy_hash, status, detail)
+
+    def missing_sessions(self, trading_days):
+        return self._audit.missing(trading_days)
 
     def state(self, account):
         return self._accounts[account].account_state()
