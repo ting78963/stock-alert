@@ -16,6 +16,8 @@ BASE=Path(__file__).resolve().parent
 A=BASE/"fugle_a_scanner_v2_4.py"; BR=BASE/"fugle_b_live_runner_v2_p1_final.py"
 TPE=ZoneInfo("Asia/Taipei"); HOST="127.0.0.1"; PORT=int(os.environ.get("TREND_HANDOFF_PORT","8765"))
 LINE_SEND=os.environ.get("TREND_LINE_SEND","0").strip().lower() in {"1","true","yes","on"}
+# Independent intraday VCP notification only. Explicit opt-in restores sending.
+VCP_BREAKOUT_LINE_ENABLED=os.environ.get("VCP_BREAKOUT_LINE_ENABLED","0").strip().lower() in {"1","true","yes","on"}
 STATE_ROOT=Path(os.environ.get("PRODUCTION_STATE_DIR",str(BASE/"_production_output")))
 _lock=threading.RLock(); _runners={}; _queues={}; _launching=set(); _ws_app=None; _ws_ready=False
 _ws_epoch_app=None; _ws_subscriptions=CandleSubscriptions()
@@ -173,6 +175,25 @@ def launch_vcp_flex(payload, dry_run=False):
         sent=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         if k in sent:
             return {"ok":True,"key":k,"duplicate":True,"launched":False}
+        # A successful silent observation is NOT a LINE receipt. Keep it separate
+        # from vcp_b_line so F15/relay and existing delivery audits stay truthful.
+        suppressed_path=vcp_root.parent/"vcp_breakout_suppressed"/f"{day}.json"
+        suppressed=json.loads(suppressed_path.read_text(encoding="utf-8")) if suppressed_path.exists() else {}
+        if k in suppressed:
+            return {"ok":True,"key":k,"duplicate":True,"launched":False,
+                    "vcp_flex_sent":False,"vcp_notification_suppressed":True}
+        if not VCP_BREAKOUT_LINE_ENABLED:
+            suppressed[k]={"schema":"vcp_breakout_observation_v1", **event,
+                           "signal_class":"VCP","line_sent":False,
+                           "notification_status":"suppressed",
+                           "line_success_time_known":False,
+                           "observed_at_taipei":now_tpe().isoformat(timespec="seconds")}
+            suppressed_path.parent.mkdir(parents=True,exist_ok=True)
+            _atomic_json(suppressed_path,suppressed)
+            print(f"[B VCP FLEX SUPPRESSED] {k}",flush=True)
+            # ACK the existing A handoff, without consuming B/F14 eligibility.
+            return {"ok":True,"key":k,"launched":True,
+                    "vcp_flex_sent":False,"vcp_notification_suppressed":True}
         if not LINE_SEND:
             raise RuntimeError("VCP LINE sending disabled; retry when enabled")
         # notify_once uses LINE's deterministic retry key for uncertain responses.
@@ -927,6 +948,7 @@ def main():
     send_one_time_maintenance_test()
     preflight();STATE_ROOT.mkdir(parents=True,exist_ok=True);f14_bootstrap(now_tpe().date().isoformat());
     _restart_post_boot_check()
+    print("[VCP BREAKOUT LINE] "+("ON" if VCP_BREAKOUT_LINE_ENABLED else "OFF (record only)"),flush=True)
     from money_flow_worker_bridge_v1 import start_if_enabled
     start_if_enabled(STATE_ROOT)
     threading.Thread(target=f10_maintenance_loop,name="f10-maint",daemon=True).start();threading.Thread(target=daily_history_maintenance_loop,name="a-daily-maint",daemon=True).start();wait_session()
