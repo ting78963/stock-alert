@@ -158,7 +158,7 @@ class LongBudget(Budget):
                 if self.last_seq is not None:
                     self.db.execute("UPDATE rate_requests SET http429=1 WHERE seq=?",(self.last_seq,))
                 n=self.db.execute("SELECT count(*) FROM rate_requests WHERE day=? AND http429=1",(day,)).fetchone()[0]
-                cap=min(cap or current,max(1,(cap or current)//2))
+                cap=max(1,min(current,cap or current)//2)
                 if n>=3:
                     cap=min(cap,100)
                     if n==3:alert="research_three_429"
@@ -246,7 +246,8 @@ class LongStage(stage.Stage):
             raise ValueError("stop_latched")
         load_policy(POLICY_PATH,time.time())
         if time.monotonic()-self.last_local>30 or not self.last_local:
-            pilot.health(require_relay=True)
+            try:pilot.health(require_relay=True)
+            except OSError:raise ValueError("web_unhealthy") from None
             self.last_local=time.monotonic()
 
     def worker_health_recover(self,*,quote=False):
@@ -343,8 +344,18 @@ def run():
     pilot.key_load();monitor_key_load()
     # The original 12/22 collector and its audit records remain untouched.
     surface.Budget=LongBudget
+    last_finalized=None
     while True:
         if (ROOT/"emergency.stop").exists():return
+        today=datetime.now(TPE).date().isoformat()
+        if today!=last_finalized:
+            db=sqlite3.connect(BASE/"research.sqlite")
+            try:
+                db.execute("""UPDATE surface_backfill_jobs SET state='unavailable_after_date'
+                    WHERE day<? AND state IN ('pending','recovered')""",(today,))
+                db.commit()
+            finally:db.close()
+            last_finalized=today
         day=datetime.now(TPE).date().isoformat()
         bind_day(day)
         db=sqlite3.connect((BASE/"research.sqlite").resolve().as_uri()+"?mode=ro",uri=True)
