@@ -1,0 +1,102 @@
+diff --git a/dist/index.html b/dist/index.html
+index 837974c..c589915 100644
+--- a/dist/index.html
++++ b/dist/index.html
+@@ -238,6 +238,7 @@ main{max-width:1240px;padding-top:26px}
+   .summary .stat{min-width:0}
+   .summary .stat strong{font-size:clamp(20px,6vw,27px);overflow-wrap:anywhere}
+ }
++.mini-chart{height:105px}.xq-controls{margin:8px 0}.xq-controls label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#xqExpanded summary{cursor:pointer;font-weight:650;padding:12px 0}#xqNote{margin:6px 0 12px}#xqOverlayLegend .line-sample{display:inline-block;width:18px;vertical-align:middle}
+ </style><link rel="stylesheet" href="flex-pair-view.css"><link rel="stylesheet" href="sound-settings.css"><link rel="stylesheet" href="view-state.css"></head><body>
+ <header><div class="brand"><span class="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></span><div><h1>資金趨勢研究室</h1><div class="sub">辨識訊號與資金趨勢</div></div></div><div class="header-actions"><div class="sound-controls"><button id="soundToggle" type="button" class="sound-toggle" aria-pressed="false" aria-label="切換提示音">音效：靜音</button><details class="sound-settings"><summary>音量</summary><div class="sound-options"><label for="soundVolume">提示音量 <output id="soundLevel">65%</output></label><input id="soundVolume" type="range" min="0" max="100" step="1" value="65"><button id="soundTest" type="button">試聽</button></div></details></div><button id="cloudOpen" class="sound-toggle" type="button">連線研究資料</button><div class="demo" id="cloudStatus">尚未連線 · 等待雲端資料</div></div></header>
+ <main><form id="cloudForm" hidden class="panel"><label for="cloudPassword">研究室接收帳號密碼（僅供本次瀏覽驗證）</label> <input id="cloudPassword" type="password" autocomplete="current-password" required><button id="cloudConnect" class="back" type="submit">連線</button></form><div class="notice">真實訊號與 Surface 資金觀察。資料缺失保留空白；暫估不列入正式績效。連線後每 30 秒查詢雲端。</div>
+@@ -258,11 +259,20 @@ main{max-width:1240px;padding-top:26px}
+ <input id="cutoff" type="hidden" value="270"><div class="insight" id="flowInsight"><strong id="insightTitle"></strong><p id="insightBody"></p></div><div class="detail-grid" id="metrics"></div></div>
+ <div class="flex-pair"><section class="panel"><h2>原始 LINE 訊號卡</h2><p class="muted" id="flexNote"></p><div class="flex-list" id="originalFlex"></div></section><section class="panel" id="topicPanel"><h2>AI 市場題材</h2><p class="muted" id="topicNote"></p><div class="flex-list" id="originalTopic"></div></section></div><div class="panel chart-stack" id="flowCharts">
+ <div class="row"><h2>盤中資金走勢</h2><span class="muted">金額：萬元</span></div>
++<div class="row xq-controls"><label>分類方式 <select id="xqMode"><option value="xq">XQ 開盤價分級</option><option value="fixed">固定金額對照</option></select></label></div>
++<p id="xqNote" class="chart-note"></p>
+ <div class="chart-zoom"><span id="chartRangeLabel"></span><button type="button" id="chartZoomIn" aria-label="放大圖表">＋</button><button type="button" id="chartZoomOut" aria-label="縮小圖表">－</button><button type="button" id="chartZoomReset">全日</button><label for="chartPan">時間範圍</label><input id="chartPan" type="range" min="0" max="0" value="0" disabled></div><div id="crossRead" class="crossread" aria-live="polite">點按或移動到圖表上，可查看同一時間的股價及大小單。</div>
+ <div class="chart-panel"><div class="row"><h3>股價走勢</h3><div class="legend"><span style="color:#c63c2e"><i class="line-sample"></i>股價</span><span style="color:#e58a28"><i class="line-sample"></i>當日均價</span><span style="color:#b5a49b"><i class="legend-bar"></i>成交量</span></div></div><canvas id="priceChart" class="intraday-chart price-chart" role="img" aria-label="盤中股價、成交量加權均價及分鐘成交量"></canvas></div>
+-<div class="chart-panel"><div class="row"><h3>大單累積 <span id="bigChartTotal" class="series-total"></span></h3><div class="legend"><span class="buy"><i class="legend-bar"></i>累積買超</span><span class="sell"><i class="legend-bar"></i>累積賣超</span></div></div><canvas id="bigChart" class="intraday-chart" role="img" aria-label="大單累積買賣超紅綠柱狀圖，萬元"></canvas></div>
++<div class="chart-panel"><div class="row"><h3>大單累積 <span id="bigChartTotal" class="series-total"></span></h3><div class="legend"><span class="buy"><i class="legend-bar"></i>累積買超</span><span class="sell"><i class="legend-bar"></i>累積賣超</span><span id="xqOverlayLegend" hidden style="color:#a76522"><i class="line-sample" style="border-top:2px dashed #a76522"></i>特大單</span></div></div><canvas id="bigChart" class="intraday-chart" role="img" aria-label="大單累積買賣超紅綠柱狀圖，萬元"></canvas></div>
+ <div class="chart-panel"><div class="row"><h3>小單累積 <span id="smallChartTotal" class="series-total"></span></h3><div class="legend"><span class="buy"><i class="legend-bar"></i>累積買超</span><span class="sell"><i class="legend-bar"></i>累積賣超</span></div></div><canvas id="smallChart" class="intraday-chart" role="img" aria-label="小單累積買賣超紅綠柱狀圖，萬元"></canvas></div>
+-<p class="chart-note">各圖使用相同時間軸。資金柱為截至該分鐘的當日累積淨額。大單候選 ≥100 萬、小單低於10萬；暫估表示逐筆完整性尚未核對；暫估累計只計已觀察資料。缺失留白，不作正式結論。</p></div>
++<div class="chart-panel" id="xqMini" hidden><h3>中單累積趨勢</h3><canvas id="xqMiniChart" class="intraday-chart mini-chart" role="img" aria-label="中單累積趨勢"></canvas></div>
++<details id="xqExpanded" hidden><summary>展開完整四級獨立圖表</summary>
++<div class="chart-panel"><h3>小單</h3><canvas id="xqSmallChart" class="intraday-chart" role="img" aria-label="小單獨立圖"></canvas></div>
++<div class="chart-panel"><h3>中單</h3><canvas id="xqMediumChart" class="intraday-chart" role="img" aria-label="中單獨立圖"></canvas></div>
++<div class="chart-panel"><h3>大單</h3><canvas id="xqLargeChart" class="intraday-chart" role="img" aria-label="大單獨立圖"></canvas></div>
++<div class="chart-panel"><h3>特大單</h3><canvas id="xqExtraChart" class="intraday-chart" role="img" aria-label="特大單獨立圖"></canvas></div>
++</details>
++<p class="chart-note">各圖使用相同時間軸。資金柱為截至該分鐘的累積淨額。大單與特大單獨立計算。缺失或方向未知造成的累積缺口留白。</p></div>
+ <div class="panel" id="flowQuote"><h2>內外盤</h2><div class="bar" id="quoteBar"></div><div class="row" id="quoteNumbers"></div><p class="footnote" id="quoteNote">尚未取得官方或逐筆觀察資料。</p></div>
+ </section><section id="history" role="tabpanel" aria-labelledby="navHistory" hidden>
+ <div class="record-heading"><h2 class="heading">歷史紀錄</h2><div class="muted">依交易日保存真實發送紀錄與後續資金走勢</div></div>
+@@ -337,7 +347,7 @@ function renderList(){
+ function showDetail(i){if(!$("overview").hidden)homeScroll=window.scrollY;selected=i;$("stockPicker").value=i;$("viewMode").value="now";$("cutoff").value=NOW;$("overview").hidden=true;$("detail").hidden=false;renderDetail();window.scrollTo({top:0,behavior:"instant"})}
+ function showHome(){$("overview").hidden=false;$("detail").hidden=true;window.scrollTo({top:homeScroll,behavior:"instant"});document.querySelector('[data-stock="'+selected+'"]')?.focus({preventScroll:true})}
+ let chartState=null,hoverIndex=null;
+-const chartIds=["priceChart","bigChart","smallChart"];
++const chartIds=["priceChart","bigChart","smallChart","xqMiniChart","xqSmallChart","xqMediumChart","xqLargeChart","xqExtraChart"];
+ function chartFrame(id,type){
+   if(!chartState)return;
+   const {points,event}=chartState,c=$(id),w=c.clientWidth,h=c.clientHeight,dpr=window.devicePixelRatio||1;
+@@ -345,10 +355,10 @@ function chartFrame(id,type){
+   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);
+   const g=c.getContext("2d");g.scale(dpr,dpr);
+   const L=w<500?55:76,R=w-(w<500?59:85),T=17,B=h-25,span=R-L;
+-  const x=i=>L+span*(i-chartRange.start)/(chartRange.end-chartRange.start),price=type==="price",key=type==="big"?"cumB":"cumS",a=points.slice(chartRange.start,chartRange.end).filter(Boolean);
++  const x=i=>L+span*(i-chartRange.start)/(chartRange.end-chartRange.start),price=type==="price",key=type==="big"||type==="large"?"cumB":type==="medium"?"cumM":type==="extra"?"cumX":"cumS",a=points.slice(chartRange.start,chartRange.end).filter(Boolean);
+   const priceBounds=values=>{const nums=values.filter(Number.isFinite);if(!nums.length)return[0,1];const lo=Math.min(...nums),hi=Math.max(...nums),pad=Math.max((hi-lo)*.10,.01);return[lo-pad,hi+pad]};
+   const cumBounds=values=>{const nums=values.filter(Number.isFinite);const lo=Math.min(0,...nums),hi=Math.max(0,...nums);if(lo===0&&hi===0)return[-1,1];const pad=(hi-lo)*.08;return[lo===0?0:lo-pad,hi===0?0:hi+pad]};
+-  const scale=price?priceBounds(a.flatMap(p=>[p.price,p.avg])):cumBounds(a.map(p=>p[key]));
++  const scale=price?priceBounds(a.flatMap(p=>[p.price,p.avg])):cumBounds(a.flatMap(p=>type==="big"?[p[key],p.cumX]:[p[key]]));
+   const volumeTop=price?Math.round(T+(B-T)*.73):B,plotB=price?volumeTop-8:B;
+   const y=n=>plotB-(n-scale[0])/(scale[1]-scale[0])*(plotB-T);
+   const tf=n=>Math.abs(n)>=1000?new Intl.NumberFormat("zh-TW",{maximumFractionDigits:0}).format(n):new Intl.NumberFormat("zh-TW",{maximumFractionDigits:2}).format(n);
+@@ -368,7 +378,17 @@ function chartFrame(id,type){
+     }
+   }else{
+     const zero=y(0);
+-    points.forEach((p,i)=>{const v=p?.[key];if(!Number.isFinite(v)||v===0)return;const yy=y(v);g.fillStyle=v>0?"#c34251":"#19836e";g.fillRect(x(i+1)-barW/2,Math.min(zero,yy),barW,Math.abs(zero-yy))});
++    if(type==="medium"){
++      g.strokeStyle="#587796";g.lineWidth=1.7;g.beginPath();let pen=false;
++      points.forEach((p,i)=>{const v=p?.[key];if(!Number.isFinite(v)){pen=false;return;}pen?g.lineTo(x(i+1),y(v)):g.moveTo(x(i+1),y(v));pen=true;});g.stroke();
++    }else{
++      points.forEach((p,i)=>{const v=p?.[key];if(!Number.isFinite(v)||v===0)return;const yy=y(v);g.fillStyle=v>0?"#c34251":"#19836e";g.fillRect(x(i+1)-barW/2,Math.min(zero,yy),barW,Math.abs(zero-yy))});
++    }
++    if(type==="big"&&points.some(p=>Number.isFinite(p?.cumX))){
++      g.strokeStyle="#a76522";g.lineWidth=2;g.setLineDash([5,4]);g.beginPath();let pen=false;
++      points.forEach((p,i)=>{const v=p?.cumX;if(!Number.isFinite(v)){pen=false;return;}pen?g.lineTo(x(i+1),y(v)):g.moveTo(x(i+1),y(v));pen=true;});
++      g.stroke();g.setLineDash([]);
++    }
+     g.strokeStyle="#ad9990";g.lineWidth=1;g.beginPath();g.moveTo(L,zero);g.lineTo(R,zero);g.stroke();
+   }
+   if(event<=points.length&&event>=chartRange.start&&event<=chartRange.end){g.strokeStyle="#b4a197";g.setLineDash([4,4]);g.lineWidth=1;g.beginPath();g.moveTo(x(event),T);g.lineTo(x(event),B);g.stroke();g.setLineDash([])}
+@@ -379,7 +399,9 @@ function chartFrame(id,type){
+   if(event<=points.length&&event>=chartRange.start&&event<=chartRange.end){g.fillStyle="#84736a";g.textAlign="left";g.fillText("發送確認",Math.min(R-35,x(event)+4),T+8)}
+   if(!a.length||(!price&&!a.some(p=>Number.isFinite(p[key])))){g.fillStyle="#84736a";g.textAlign="center";g.fillText("此時點尚無可用資料",(L+R)/2,(T+plotB)/2)}
+ }
+-function drawCharts(){chartFrame("priceChart","price");chartFrame("bigChart","big");chartFrame("smallChart","small")}
++function drawCharts(){chartFrame("priceChart","price");chartFrame("bigChart","big");chartFrame("smallChart","small");
++ chartFrame("xqMiniChart","medium");chartFrame("xqSmallChart","small");chartFrame("xqMediumChart","medium");
++ chartFrame("xqLargeChart","large");chartFrame("xqExtraChart","extra")}
+ function hoverChart(e){
+   if(!chartState)return;const c=e.currentTarget,rect=c.getBoundingClientRect(),w=c.clientWidth,L=w<500?55:76,R=w-(w<500?59:85),pos=e.clientX-rect.left;
+   const i=Math.round(chartRange.start+(pos-L)/(R-L)*(chartRange.end-chartRange.start))-1;
+@@ -388,7 +410,7 @@ function hoverChart(e){
+ }
+ function renderCrossRead(){
+   const p=hoverIndex==null?null:chartState?.points[hoverIndex];
+-  $("crossRead").textContent=hoverIndex==null?"點按或移動到圖表上，可查看同一時間的股價及大小單。":clock(hoverIndex+1)+(p?" · 股價 "+fmt(p.price)+" 元 · 均價 "+(p.avg==null?"待補":fmt(p.avg))+" · 量 "+(p.shares==null?"待補":fmt(p.shares/1000))+" 張 · 大單 "+amt(p.cumB)+" · 小單 "+amt(p.cumS):" · 資料不足");}
++  $("crossRead").textContent=hoverIndex==null?"點按或移動到圖表上，可查看同一時間的股價及大小單。":clock(hoverIndex+1)+(p?" · 股價 "+fmt(p.price)+" 元 · 均價 "+(p.avg==null?"待補":fmt(p.avg))+" · 量 "+(p.shares==null?"待補":fmt(p.shares/1000))+" 張 · 大單 "+amt(p.cumB)+" · 小單 "+amt(p.cumS)+(p.cumX===undefined?"":" · 中單 "+amt(p.cumM)+" · 特大單 "+amt(p.cumX)):" · 資料不足");}
+ chartIds.forEach(id=>{const c=$(id);c.addEventListener("pointerdown",hoverChart);c.addEventListener("pointermove",hoverChart);c.addEventListener("pointerleave",e=>{if(e.pointerType==="touch")return;hoverIndex=null;$("crossRead").textContent="點按或移動到圖表上，可查看同一時間的股價及大小單。";drawCharts()})});
+ 
+ const flexSizes={xxs:10,xs:12,sm:13,md:15,lg:17,xl:19,xxl:22,"3xl":26,"4xl":30,"5xl":34};
+@@ -467,4 +489,4 @@ $("viewMode").onchange=()=>{$("cutoff").value=$("viewMode").value==="signal"?Mat
+ function selectPage(page){const target={today:"overview",history:"history",paper:"paper"}[page];if(!target)return;for(const id of ["overview","detail","history","paper"])$(id).hidden=id!==target;document.querySelectorAll("[data-page]").forEach(b=>b.setAttribute("aria-selected",String(b.dataset.page===page)));window.scrollTo({top:0,behavior:"instant"})}
+ document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>selectPage(b.dataset.page));
+ window.addEventListener("resize",renderDetail);
+-</script><script src="view-state.js"></script><script src="sound-settings.js"></script><script src="flex-pair-view.js"></script><script src="session-clock.js"></script><script src="cloud.js"></script></body></html>
++</script><script src="view-state.js"></script><script src="sound-settings.js"></script><script src="flex-pair-view.js"></script><script src="session-clock.js"></script><script src="cloud.js"></script><script src="xq-view.js"></script></body></html>
