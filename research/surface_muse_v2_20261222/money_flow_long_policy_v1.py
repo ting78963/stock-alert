@@ -246,7 +246,7 @@ class LongStage(stage.Stage):
             raise ValueError("stop_latched")
         load_policy(POLICY_PATH,time.time())
         if time.monotonic()-self.last_local>30 or not self.last_local:
-            try:pilot.health(require_relay=True)
+            try:pilot.health(require_relay=True,relay_root=BASE)
             except OSError:raise ValueError("web_unhealthy") from None
             self.last_local=time.monotonic()
 
