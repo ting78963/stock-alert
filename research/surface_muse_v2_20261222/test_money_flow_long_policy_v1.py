@@ -47,6 +47,22 @@ class PolicyTests(unittest.TestCase):
      ("2026-12-25T10:00:00+08:00",450),("2026-12-26T10:00:00+08:00",450)]:
     self.assertEqual(p.ceiling(datetime.fromisoformat(text).timestamp()),expected)
   finally:self.limit.start()
+ def test_stage_offline_start_and_guard(self):
+  with tempfile.TemporaryDirectory() as td:
+   base=Path(td);root=base/"long-policy";root.mkdir()
+   policy=root/"policy.json";policy.write_text(__import__("json").dumps(p.POLICY))
+   with patch.multiple(p,BASE=base,ROOT=root,POLICY_PATH=policy), \
+        patch.object(p.surface,"Budget",p.LongBudget), \
+        patch.object(p.pilot,"key_load",return_value="offline-placeholder"), \
+        patch.object(p.pilot,"health") as local, patch.object(p,"health",return_value={}):
+    day=datetime.now(p.TPE).date().isoformat()
+    p.bind_day(day)
+    s=p.LongStage(day)
+    try:
+     s.guard()
+     local.assert_called_with(require_relay=True,relay_root=base)
+     self.assertEqual(s.provider.budget.db.execute("SELECT used FROM budget").fetchone()[0],0)
+    finally:s.close()
  def test_raise_requires_evidence(self):
   with self.assertRaises(ValueError):self.b.review_raise({})
  def test_retry_after(self):
