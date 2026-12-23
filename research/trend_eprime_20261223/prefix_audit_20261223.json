@@ -1,0 +1,177 @@
+{
+  "2006": {
+    "raw_unique": 1084,
+    "local_unique": 1084,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 72,
+      "last_serial_found": 71,
+      "count_match": 71,
+      "volume_match": 71,
+      "value_match": 71,
+      "time_match": 71,
+      "prefix_independent_snapshot_match_asof": 22
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T10:10:43+08:00",
+    "last_match": "2026-12-23T13:30:04+08:00",
+    "delay_min_median_max_seconds": [
+      13.074,
+      562.099,
+      3943.558
+    ]
+  },
+  "5203": {
+    "raw_unique": 2001,
+    "local_unique": 2001,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 43,
+      "last_serial_found": 42,
+      "count_match": 42,
+      "volume_match": 42,
+      "value_match": 42,
+      "time_match": 42,
+      "prefix_independent_snapshot_match_asof": 16
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T11:45:55+08:00",
+    "last_match": "2026-12-23T13:30:34+08:00",
+    "delay_min_median_max_seconds": [
+      55.548,
+      2155.548,
+      9655.548
+    ]
+  },
+  "5388": {
+    "raw_unique": 24779,
+    "local_unique": 24779,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 72,
+      "last_serial_found": 71,
+      "count_match": 71,
+      "volume_match": 71,
+      "value_match": 71,
+      "time_match": 71,
+      "prefix_independent_snapshot_match_asof": 13
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T10:55:01+08:00",
+    "last_match": "2026-12-23T13:30:04+08:00",
+    "delay_min_median_max_seconds": [
+      32.494,
+      953.044,
+      6601.196
+    ]
+  },
+  "6112": {
+    "raw_unique": 4398,
+    "local_unique": 4398,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 80,
+      "last_serial_found": 79,
+      "count_match": 79,
+      "volume_match": 79,
+      "value_match": 79,
+      "time_match": 79,
+      "prefix_independent_snapshot_match_asof": 17
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T10:02:05+08:00",
+    "last_match": "2026-12-23T13:30:01+08:00",
+    "delay_min_median_max_seconds": [
+      4.586,
+      685.165,
+      3425.534
+    ]
+  },
+  "6148": {
+    "raw_unique": 7111,
+    "local_unique": 7111,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 56,
+      "last_serial_found": 55,
+      "count_match": 55,
+      "volume_match": 55,
+      "value_match": 55,
+      "time_match": 55,
+      "prefix_independent_snapshot_match_asof": 10
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T11:18:45+08:00",
+    "last_match": "2026-12-23T13:30:03+08:00",
+    "delay_min_median_max_seconds": [
+      92.267,
+      1725.509,
+      8025.509
+    ]
+  },
+  "6183": {
+    "raw_unique": 2404,
+    "local_unique": 2404,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 71,
+      "last_serial_found": 70,
+      "count_match": 70,
+      "volume_match": 70,
+      "value_match": 70,
+      "time_match": 70,
+      "prefix_independent_snapshot_match_asof": 22
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T10:38:56+08:00",
+    "last_match": "2026-12-23T13:30:02+08:00",
+    "delay_min_median_max_seconds": [
+      15.193,
+      625.476,
+      5636.872
+    ]
+  },
+  "6588": {
+    "raw_unique": 3658,
+    "local_unique": 3658,
+    "raw_conflicts": 0,
+    "raw_local_mismatch": 0,
+    "full_volume_chain": true,
+    "quote_checks": {
+      "quotes": 72,
+      "last_serial_found": 71,
+      "count_match": 71,
+      "volume_match": 71,
+      "value_match": 71,
+      "time_match": 71,
+      "prefix_independent_snapshot_match_asof": 26
+    },
+    "windows_later_prefix_corroborated": 52,
+    "windows_match_at_end": 0,
+    "first_match": "2026-12-23T10:32:56+08:00",
+    "last_match": "2026-12-23T13:30:33+08:00",
+    "delay_min_median_max_seconds": [
+      13.776,
+      521.349,
+      5276.722
+    ]
+  }
+}
