@@ -1,0 +1,364 @@
+{
+  "version": "eprime-1.0",
+  "days": [
+    "2026-12-22",
+    "2026-12-23",
+    "2026-12-24"
+  ],
+  "stock_days": 58,
+  "b_signals": 58,
+  "valid_points": {
+    "price": 595,
+    "extra": 192,
+    "large": 179,
+    "medium": 187,
+    "small": 187
+  },
+  "proof_counts": {
+    "quotes": 1062,
+    "matched_quotes": 337,
+    "matched_grid": 203
+  },
+  "groups": {
+    "extra": {
+      "order": {
+        "direction": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "generation": {
+          "pairs": 0,
+          "censored": 7,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 7,
+          "first_observed_same": 0
+        },
+        "recurrence": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_local": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_global": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        }
+      },
+      "weakness": {
+        "episodes": 0,
+        "n15": 0,
+        "median15": null,
+        "n30": 0,
+        "median30": null
+      },
+      "recurrence": {
+        "episodes": 0,
+        "same_grid": 0,
+        "later15": 0,
+        "complete": 0
+      },
+      "signal_samples": 13,
+      "forward": {
+        "r15": {
+          "n": 2,
+          "b_only_mae": 0.8946322067594433,
+          "b_flow_mae": 0.8946322067594434
+        },
+        "r30": {
+          "n": 2,
+          "b_only_mae": 0.13983087123193852,
+          "b_flow_mae": 0.1398308712319385
+        }
+      }
+    },
+    "large": {
+      "order": {
+        "direction": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "generation": {
+          "pairs": 0,
+          "censored": 14,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 13,
+          "first_observed_same": 1
+        },
+        "recurrence": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_local": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_global": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        }
+      },
+      "weakness": {
+        "episodes": 0,
+        "n15": 0,
+        "median15": null,
+        "n30": 0,
+        "median30": null
+      },
+      "recurrence": {
+        "episodes": 0,
+        "same_grid": 0,
+        "later15": 0,
+        "complete": 0
+      },
+      "signal_samples": 13,
+      "forward": {
+        "r15": {
+          "n": 1,
+          "b_only_mae": 0.3837026170112723,
+          "b_flow_mae": 0.0570580348029085
+        },
+        "r30": {
+          "n": 1,
+          "b_only_mae": 0.01737951790112241,
+          "b_flow_mae": 0.24247093614886497
+        }
+      }
+    },
+    "medium": {
+      "order": {
+        "direction": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "generation": {
+          "pairs": 0,
+          "censored": 16,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 16,
+          "first_observed_same": 0
+        },
+        "recurrence": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_local": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "frontier_global": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        }
+      },
+      "weakness": {
+        "episodes": 0,
+        "n15": 0,
+        "median15": null,
+        "n30": 0,
+        "median30": null
+      },
+      "recurrence": {
+        "episodes": 0,
+        "same_grid": 0,
+        "later15": 0,
+        "complete": 0
+      },
+      "signal_samples": 14,
+      "forward": {
+        "r15": {
+          "n": 2,
+          "b_only_mae": 0.8946322067594433,
+          "b_flow_mae": 0.8946322067594433
+        },
+        "r30": {
+          "n": 2,
+          "b_only_mae": 0.13983087123193852,
+          "b_flow_mae": 0.1398308712319385
+        }
+      }
+    },
+    "small": {
+      "order": {
+        "direction": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        },
+        "generation": {
+          "pairs": 0,
+          "censored": 24,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 2,
+          "first_observed_price_first": 21,
+          "first_observed_same": 1
+        },
+        "recurrence": {
+          "pairs": 0,
+          "censored": 3,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 1,
+          "first_observed_price_first": 1,
+          "first_observed_same": 1
+        },
+        "frontier_local": {
+          "pairs": 0,
+          "censored": 2,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 1,
+          "first_observed_price_first": 0,
+          "first_observed_same": 1
+        },
+        "frontier_global": {
+          "pairs": 0,
+          "censored": 0,
+          "flow_first": 0,
+          "price_first": 0,
+          "same": 0,
+          "median_flow_minus_price_minutes": null,
+          "first_observed_flow_first": 0,
+          "first_observed_price_first": 0,
+          "first_observed_same": 0
+        }
+      },
+      "weakness": {
+        "episodes": 0,
+        "n15": 0,
+        "median15": null,
+        "n30": 0,
+        "median30": null
+      },
+      "recurrence": {
+        "episodes": 2,
+        "same_grid": 0,
+        "later15": 0,
+        "complete": 1
+      },
+      "signal_samples": 14,
+      "forward": {
+        "r15": {
+          "n": 3,
+          "b_only_mae": 0.7606250836524368,
+          "b_flow_mae": 1.1080124204282062
+        },
+        "r30": {
+          "n": 3,
+          "b_only_mae": 0.33952599954050416,
+          "b_flow_mae": 0.3359625157838982
+        }
+      }
+    }
+  }
+}
