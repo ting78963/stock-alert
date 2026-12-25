@@ -1,0 +1,264 @@
+{
+  "events": {
+    "2026-12-18/B/signal": {
+      "n": 27,
+      "published": 27,
+      "received": 27
+    },
+    "2026-12-21/B/signal": {
+      "n": 25,
+      "published": 25,
+      "received": 25
+    },
+    "2026-12-21/F15/eod": {
+      "n": 2,
+      "published": 2,
+      "received": 2
+    },
+    "2026-12-21/VCP/eod": {
+      "n": 2,
+      "published": 2,
+      "received": 2
+    },
+    "2026-12-21/VCP/signal": {
+      "n": 12,
+      "published": 12,
+      "received": 12
+    },
+    "2026-12-22/B/signal": {
+      "n": 41,
+      "published": 41,
+      "received": 41
+    },
+    "2026-12-22/F15/eod": {
+      "n": 2,
+      "published": 2,
+      "received": 2
+    },
+    "2026-12-22/VCP/eod": {
+      "n": 2,
+      "published": 2,
+      "received": 2
+    },
+    "2026-12-23/B/signal": {
+      "n": 7,
+      "published": 7,
+      "received": 7
+    },
+    "2026-12-23/F15/eod": {
+      "n": 1,
+      "published": 1,
+      "received": 1
+    },
+    "2026-12-23/VCP/eod": {
+      "n": 2,
+      "published": 2,
+      "received": 2
+    },
+    "2026-12-24/B/signal": {
+      "n": 10,
+      "published": 10,
+      "received": 10
+    },
+    "2026-12-24/F15/eod": {
+      "n": 1,
+      "published": 1,
+      "received": 1
+    },
+    "2026-12-24/VCP/eod": {
+      "n": 1,
+      "published": 1,
+      "received": 1
+    }
+  },
+  "trades": {
+    "2026-12-21": {
+      "rows": 15517,
+      "stocks": 12,
+      "market_first": "2026-12-21T01:00:00.689737+00:00",
+      "market_last": "2026-12-21T02:02:31.589808+00:00",
+      "observed_first": "2026-12-21T01:00:32.344120+00:00",
+      "observed_last": "2026-12-21T02:02:38.918938+00:00"
+    },
+    "2026-12-22": {
+      "rows": 160951,
+      "stocks": 41,
+      "market_first": "2026-12-22T01:00:00.020728+00:00",
+      "market_last": "2026-12-22T05:33:00.000000+00:00",
+      "observed_first": "2026-12-22T05:20:20.259033+00:00",
+      "observed_last": "2026-12-22T10:59:14.407399+00:00"
+    },
+    "2026-12-23": {
+      "rows": 45435,
+      "stocks": 7,
+      "market_first": "2026-12-23T01:00:08.247291+00:00",
+      "market_last": "2026-12-23T05:24:59.644608+00:00",
+      "observed_first": "2026-12-23T01:34:54.501628+00:00",
+      "observed_last": "2026-12-23T05:25:45.517532+00:00"
+    },
+    "2026-12-24": {
+      "rows": 47373,
+      "stocks": 10,
+      "market_first": "2026-12-24T01:00:00.797152+00:00",
+      "market_last": "2026-12-24T05:30:00.000000+00:00",
+      "observed_first": "2026-12-24T01:57:47.801573+00:00",
+      "observed_last": "2026-12-24T05:30:24.173443+00:00"
+    }
+  },
+  "live_quotes": {
+    "2026-12-22": {
+      "rows": 134,
+      "stocks": 41,
+      "market_times": 134,
+      "observed_times": 134
+    },
+    "2026-12-23": {
+      "rows": 466,
+      "stocks": 7,
+      "market_times": 466,
+      "observed_times": 466
+    },
+    "2026-12-24": {
+      "rows": 514,
+      "stocks": 10,
+      "market_times": 514,
+      "observed_times": 514
+    }
+  },
+  "stages": {
+    "controlled-pilot-20261222": {
+      "endpoints": {
+        "stock/intraday/quote": 134,
+        "stock/intraday/ticker": 41,
+        "stock/intraday/trades": 485
+      },
+      "quote_shapes": {
+        "bids/list:dict:price,size": 134,
+        "asks/list:dict:price,size": 126,
+        "isContinuous/bool": 73,
+        "isLimitUpPrice/missing": 127,
+        "isLimitUpBid/missing": 126,
+        "isLimitUpAsk/missing": 133,
+        "isLimitDownPrice/missing": 134,
+        "isLimitDownBid/missing": 134,
+        "isLimitDownAsk/missing": 134,
+        "isTrial/missing": 73,
+        "lastUpdated/int": 134,
+        "asks/list": 8,
+        "isLimitUpPrice/bool": 7,
+        "isLimitUpBid/bool": 8,
+        "isContinuous/missing": 61,
+        "isTrial/bool": 61,
+        "isLimitUpAsk/bool": 1
+      }
+    },
+    "20261223": {
+      "endpoints": {
+        "stock/intraday/quote": 466,
+        "stock/intraday/ticker": 7,
+        "stock/intraday/trades": 3446
+      },
+      "quote_shapes": {
+        "bids/list:dict:price,size": 466,
+        "asks/list:dict:price,size": 411,
+        "isContinuous/bool": 439,
+        "isLimitUpPrice/missing": 404,
+        "isLimitUpBid/missing": 411,
+        "isLimitUpAsk/missing": 454,
+        "isLimitDownPrice/missing": 466,
+        "isLimitDownBid/missing": 466,
+        "isLimitDownAsk/missing": 466,
+        "isTrial/missing": 446,
+        "lastUpdated/int": 466,
+        "asks/list": 55,
+        "isLimitUpPrice/bool": 62,
+        "isLimitUpBid/bool": 55,
+        "isLimitUpAsk/bool": 12,
+        "isContinuous/missing": 27,
+        "isTrial/bool": 20
+      }
+    },
+    "20261224": {
+      "endpoints": {
+        "stock/intraday/quote": 514,
+        "stock/intraday/ticker": 10,
+        "stock/intraday/trades": 3564
+      },
+      "quote_shapes": {
+        "bids/list:dict:price,size": 514,
+        "asks/list:dict:price,size": 514,
+        "isContinuous/bool": 475,
+        "isLimitUpPrice/missing": 514,
+        "isLimitUpBid/missing": 514,
+        "isLimitUpAsk/missing": 514,
+        "isLimitDownPrice/missing": 514,
+        "isLimitDownBid/missing": 514,
+        "isLimitDownAsk/missing": 514,
+        "isTrial/missing": 485,
+        "lastUpdated/int": 514,
+        "isContinuous/missing": 39,
+        "isTrial/bool": 29
+      }
+    }
+  },
+  "signal_coverage": {
+    "2026-12-18/B": {
+      "signals": 27,
+      "valid_clocks": 27,
+      "later_trade": 0,
+      "later_quote": 0,
+      "later_both": 0,
+      "next_observed_day_quote": 0,
+      "receipt_lag_seconds_median": 18904.357504
+    },
+    "2026-12-21/VCP": {
+      "signals": 12,
+      "valid_clocks": 12,
+      "later_trade": 0,
+      "later_quote": 0,
+      "later_both": 0,
+      "next_observed_day_quote": 0,
+      "receipt_lag_seconds_median": 70.572479
+    },
+    "2026-12-21/B": {
+      "signals": 25,
+      "valid_clocks": 25,
+      "later_trade": 9,
+      "later_quote": 0,
+      "later_both": 0,
+      "next_observed_day_quote": 5,
+      "receipt_lag_seconds_median": 115.748399
+    },
+    "2026-12-22/B": {
+      "signals": 41,
+      "valid_clocks": 41,
+      "later_trade": 41,
+      "later_quote": 41,
+      "later_both": 41,
+      "next_observed_day_quote": 1,
+      "receipt_lag_seconds_median": 96.873045
+    },
+    "2026-12-23/B": {
+      "signals": 7,
+      "valid_clocks": 7,
+      "later_trade": 7,
+      "later_quote": 7,
+      "later_both": 7,
+      "next_observed_day_quote": 1,
+      "receipt_lag_seconds_median": 101.272206
+    },
+    "2026-12-24/B": {
+      "signals": 10,
+      "valid_clocks": 10,
+      "later_trade": 10,
+      "later_quote": 10,
+      "later_both": 10,
+      "next_observed_day_quote": 0,
+      "receipt_lag_seconds_median": 535.8362415
+    }
+  },
+  "raw_quote_rows": 0,
+  "f15_events": 6,
+  "f15_symbol_events": 0,
+  "signals_with_flex": 122
+}
