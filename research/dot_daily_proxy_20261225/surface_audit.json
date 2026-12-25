@@ -1,0 +1,32 @@
+{
+  "scope": "B signals; one-share hypothetical, not actual strategy or fills",
+  "calendar": "unverified ordinary hours; audit only",
+  "days": {
+    "2026-12-18": {
+      "signals": 27,
+      "outside_session": 27
+    },
+    "2026-12-21": {
+      "signals": 25,
+      "HISTORICAL_PROXY_ONLY": 9,
+      "unknown_origin": 9,
+      "UNKNOWN": 16
+    },
+    "2026-12-22": {
+      "signals": 41,
+      "UNKNOWN": 8,
+      "HISTORICAL_PROXY_ONLY": 33,
+      "unknown_origin": 33
+    },
+    "2026-12-23": {
+      "signals": 7,
+      "HISTORICAL_PROXY_ONLY": 7,
+      "unknown_origin": 7
+    },
+    "2026-12-24": {
+      "signals": 10,
+      "HISTORICAL_PROXY_ONLY": 10,
+      "unknown_origin": 10
+    }
+  }
+}
