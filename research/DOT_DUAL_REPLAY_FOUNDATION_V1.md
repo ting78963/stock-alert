@@ -4,7 +4,29 @@ Scope: foundation only, **not an enabled simulator or a formal performance ledge
 Keep #102/F15-102-FWD-v1, #110, #117, Surface collector, Render, and Sites unchanged.
 No market-data, AI, LINE, or broker calls. Synthetic tests only.
 
-## Reuse and decisions
+## Latest acceptance — 2026-12-25
+
+The original foundation notes below describe the initial milestone, not the current
+implementation status. Subsequent modules add isolated persistent DualAccounts,
+session audit, executable-observation gate, cost-aware synthetic fill and atomic
+proxy transaction. CI run 51767638602 on commit
+e55a066c2d81539d2cacf216c0516ebd158663c3 completed successfully, including
+buy/restart/next-day sell, account isolation, idempotency, future evidence rejection
+and rollback on failed result insertion. A scanner regression also passed.
+Run the current suite with:
+
+```sh
+PYTHONPATH=research python -m unittest discover -s research -p 'test_money_flow_dual_*.py' -v
+```
+
+This validates synthetic fixtures only. No actual strategy, actual source adapter,
+trusted external seal, real executable-price evidence or daily replay orchestration
+has been accepted. The cost policy in tests is synthetic, not a Taiwan fee schedule.
+Next gate: verify actual source timestamps and executable evidence using existing
+read-only records; UNKNOWN when unavailable. Do not infer fills from trades alone.
+Keep #102 unchanged and #118 separate. No production deployment.
+
+## Reuse and decisions (initial milestone)
 
 - Reuses canonical JSON and timezone-aware UTC normalization from
   `money_flow_signal_archive_v1`. Do not duplicate the existing PaperLedger,
