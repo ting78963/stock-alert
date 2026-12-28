@@ -257,6 +257,25 @@ class MarketFlexTests(TestCase):
             sections = market_data_sections(_event(), stale)
         self.assertFalse(any("籌碼集中度" in _texts(section) for section in sections))
 
+    def test_christmas_long_weekend_keeps_latest_chip(self):
+        event = dict(_event(), date="2026-12-28")
+        _taiex_store(self.taiex, covered="2026-12-24", rows=("2026-12-24",))
+        for day, expected in (("2026-12-24", True), ("2026-12-23", False)):
+            db = self.root / (day + ".sqlite3")
+            _market_db(db, chip_day=day)
+            with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                lines = market_data_lines(event, db)
+            self.assertEqual(any("籌碼集中度" in value for value in lines), expected)
+
+    def test_missing_real_trading_day_still_suppresses_chip(self):
+        event = dict(_event(), date="2026-12-28")
+        _taiex_store(self.taiex, covered="2026-12-23", rows=("2026-12-23",))
+        db = self.root / "missing-session.sqlite3"
+        _market_db(db, chip_day="2026-12-23")
+        with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+            lines = market_data_lines(event, db)
+        self.assertFalse(any("籌碼集中度" in value for value in lines))
+
     def test_stale_chip_is_omitted_but_revenue_is_retained(self):
         stale = self.root / "stale.sqlite3"
         _market_db(stale, chip_day="2026-12-03")
