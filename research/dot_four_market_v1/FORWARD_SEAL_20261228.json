@@ -1,0 +1,46 @@
+{
+  "seal": {
+    "created_at": "2026-12-28T05:16:25.887114+00:00",
+    "code": {
+      "engine.py": "d6f9694dd3b1b5c124596048a79acfef6c8f625ef6e95d2736bb39bfdfe4d7ee",
+      "policy_close_v2.py": "f3c77a263be2f434ee30eca0a963518ba4bbd7a014d7d34b1426878219de5874",
+      "run_four.py": "89ff4c6b448aa8204de57b838a6c117fe618e45b8a5c18c699d9fd6b997a9a76",
+      "metrics_v2.py": "6014467822e8e4ca73dc34c7778403376ebde7a1146ffa07368fbaa39ca282c2",
+      "benchmark.py": "87a774d8c4a57d65426433ed66cbb474d1ebb4438a202f4099c8bfb8095bedc6",
+      "slot_study.py": "eadde5a841562e5e53c7ef40564fc5b4a014d488164d741439381151614f854e",
+      "seal.py": "3ed2882da55569b96ea468279565fb0ddcfb4c289d2e5d0603dacd13b3d2c6eb"
+    },
+    "rules": {
+      "version": "dot-four-v2",
+      "B_slots": 5,
+      "B_initial_cents": 5000000,
+      "B_cumulative_cents": 10000000,
+      "B_exit_age": 7,
+      "A_initial_cents": 5000000,
+      "A_slots": 5,
+      "B_risk_proxy": "MA10 defense; overhead MA60/100 within 3%; risk <= 5%",
+      "B_market_proxy": "close crosses below MA5/20; prioritize weakest, distance-based exploratory reduction",
+      "B_stock_proxy": "close MA10 exit; MA5 crossing uses whole-cycle net PnL; profitable half, loss consider add",
+      "execution": "D0 decision receive + 1 microsecond; earliest eligible proxy; daily close decision next open",
+      "rotation": "new gates pass, held below MA5 above MA10; release only on confirmed proxy fill",
+      "A_learning": "after 3 closed sales, next round size 40k/60k if net negative/positive",
+      "A_research_slots": [
+        3,
+        5,
+        7,
+        10
+      ],
+      "status": "EXPLORATORY_NOT_HAMILTON_APPROVED",
+      "cost": {
+        "version": "v2-common-assumption",
+        "buy_bps": 15,
+        "sell_bps": 45,
+        "minimum_cents": 2000
+      }
+    },
+    "learning_sha256": null,
+    "slots": 5,
+    "scope": "prospective candidate; not proof of unseen data"
+  },
+  "sha256": "9872f90035175cd1d0925e6d11e3ac5d8d0779d939a2308de30114fae467bb44"
+}
