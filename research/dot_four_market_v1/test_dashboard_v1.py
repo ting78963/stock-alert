@@ -36,6 +36,19 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(d["accounts"]["A1"]["equity_cents"])
         self.assertEqual(wrap(d)["scope"],"BRIEF")
         with self.assertRaises(ValueError):snapshot(p,"history")
+    def test_intraday_fill_has_no_invented_mark(self):
+        p=self.ledger("f.sqlite",True);c=sqlite3.connect(p)
+        c.execute("INSERT INTO paper_decisions VALUES (?,?,?,?,?,?,?,?)",
+          ("A1","buy","2026-12-28T03:00:00+00:00","2330","BUY",10,"{}","{}"))
+        c.execute("INSERT INTO paper_results VALUES (?,?,?,?,?)",
+          ("A1","buy","2026-12-28T03:01:00+00:00","SIMULATED_FILL",
+           canon(dict(shares=10,share_delta=10,cash_delta_cents=-100100,price_cents=10000,cost_cents=100))))
+        c.commit();c.close();d=snapshot(p,"forward")
+        self.assertEqual(d["accounts"]["A1"]["cash_cents"],99899900)
+        self.assertIsNone(d["accounts"]["A1"]["equity_cents"])
+        self.assertIsNone(d["market_time"])
+        self.assertEqual(d["positions"][0]["shares"],10)
+        self.assertIsNone(d["positions"][0]["price_cents"])
     def test_stage_idempotent(self):
         f=self.ledger("f.sqlite",True);h=self.ledger("h.sqlite",False)
         hb=self.p/"heartbeat.json";hb.write_text('{"at":"2026-12-28T03:00:00+00:00"}')

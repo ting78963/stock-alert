@@ -1,9 +1,13 @@
 """Read-only compatibility snapshot for the HW dashboard contract."""
 import argparse,json,sqlite3
 from pathlib import Path
-from engine import ACCOUNTS,digest
+from engine import ACCOUNTS,digest,at,ts
 from governance_v1 import utcnow,require
 from contract_v1 import envelope
+
+def latest_positions(db,a):
+    r=db.execute("SELECT payload FROM dot_marks WHERE account=? ORDER BY day DESC LIMIT 1",(a,)).fetchone()
+    return json.loads(r[0]).get("positions",[]) if r else []
 
 def snapshot(path,timeline,heartbeat=None,clock=utcnow):
     db=sqlite3.connect(Path(path).resolve().as_uri()+"?mode=ro",uri=True)
@@ -14,7 +18,7 @@ def snapshot(path,timeline,heartbeat=None,clock=utcnow):
         require((meta.get("type")=="FORWARD")== (timeline=="forward"),"timeline mismatch")
         require(timeline in ("forward","history"),"timeline")
         accounts={};positions=[];equity=[];decisions=[];rejections=[];trades=[];candidates=[];versions=[]
-        dates=[];times=[];seen_candidates=set()
+        dates=[];times=[];market_times=[];unknowns=[];seen_candidates=set()
         for a in ACCOUNTS:
             cap=db.execute("SELECT capital_cents FROM paper_accounts WHERE account=?",(a,)).fetchone()[0]
             marks=list(db.execute("SELECT day,payload FROM dot_marks WHERE account=? ORDER BY day",(a,)))
@@ -25,6 +29,7 @@ def snapshot(path,timeline,heartbeat=None,clock=utcnow):
             for m in marks:
                 v=json.loads(m["payload"]);day=m["day"];dates.append(day)
                 val=v.get("equity_cents")
+                if v.get("market_at"):market_times.append(ts(v["market_at"]))
                 equity.append(dict(account=a,day=day,equity_cents=val,
                     return_pct=None if val is None or not cap else (val/cap-1)*100))
             for p in latest.get("positions",[]):positions.append(dict(account=a,**p))
@@ -39,12 +44,35 @@ def snapshot(path,timeline,heartbeat=None,clock=utcnow):
                 candidates.append(dict(account=a,symbol=v["symbol"],decision_id=v["id"],
                     at=v["at"],signal_id=signal,action=v["action"]))
                 seen_candidates.add((a,signal))
-            if v["action"]=="SKIP" or v["result_status"] in ("NO_TRADE","UNKNOWN_OR_UNFILLED"):
-                rejections.append(dict(account=a,symbol=v["symbol"],at=v["at"],
-                    reason=v["intent"].get("reason"),status=v["result_status"]))
+            detail=dict(account=a,symbol=v["symbol"],at=v["at"],
+                reason=v["intent"].get("reason"),status=v["result_status"])
+            if v["result_status"]=="UNKNOWN_OR_UNFILLED":unknowns.append(detail)
+            elif v["action"]=="SKIP" or v["result_status"]=="NO_TRADE":rejections.append(detail)
             if res and res["status"]=="SIMULATED_FILL":
                 trades.append(dict(account=a,id=v["id"],at=res["at"],action=v["action"],symbol=v["symbol"],
                                    detail=json.loads(res["detail"])))
+        # Intraday fills can post after the latest daily mark. Rebuild only cash
+        # and quantities from recorded fills; never invent a current valuation.
+        for a in ACCOUNTS:
+            fills=[t for t in trades if t["account"]==a]
+            if not fills:continue
+            acct=accounts[a]
+            acct["cash_cents"]=acct["initial_cents"]+sum(t["detail"]["cash_delta_cents"] for t in fills)
+            qty={}
+            for t in fills:
+                sym=t["symbol"];qty[sym]=qty.get(sym,0)+t["detail"]["share_delta"]
+            require_valid=all(q>=0 for q in qty.values())
+            require(require_valid,"negative position")
+            mark_day=acct["trade_day"]
+            fresh=bool(mark_day and max(ts(t["at"]) for t in fills)<=at(mark_day,"13:30:00"))
+            if not fresh:
+                acct["equity_cents"]=None;acct["realized_cents"]=None;acct["status"]="AWAITING_MARK"
+            positions=[p for p in positions if p["account"]!=a]
+            old={p["symbol"]:p for p in (latest_positions(db,a) if fresh else [])}
+            for sym,q in qty.items():
+                if q:positions.append(dict(account=a,symbol=sym,shares=q,
+                    price_cents=old.get(sym,{}).get("price_cents"),
+                    basis_cents=old.get(sym,{}).get("basis_cents")))
         for r in db.execute("SELECT * FROM dot_versions ORDER BY at"):
             v=dict(r);v["payload"]=json.loads(v["payload"]);versions.append(v)
         messages=[dict(account=r["account"],at=r["at"],author=r["author"],payload=json.loads(r["payload"]))
@@ -53,11 +81,12 @@ def snapshot(path,timeline,heartbeat=None,clock=utcnow):
             for r in db.execute("SELECT * FROM dot_journal WHERE kind IN ('rotation_review','counterfactual') ORDER BY seq")]
         now=clock()
         return dict(schema="dot.dashboard.v1",timeline=timeline,as_of=now,
-            market_time=max(times) if times else None,trade_day=max(dates) if dates else None,
+            market_time=max(market_times) if market_times else None,
+            last_decision_at=max(times) if times else None,trade_day=max(dates) if dates else None,
             heartbeat_at=(heartbeat or {}).get("at"),accounts=accounts,equity=equity,
             version_segments=versions,positions=positions,trades=trades,decisions=decisions,
             candidates=candidates,rejections=rejections,
-            unknowns=[r for r in rejections if r["status"]=="UNKNOWN_OR_UNFILLED"],
+            unknowns=unknowns,
             counterfactuals=cf,messages=messages,
             hypotheses=[],cases=[],versions=versions,
             missing=dict(unknown="No execution proof implies no simulated fill",
