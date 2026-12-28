@@ -25,6 +25,7 @@ create table if not exists public.dot_projection_v1 (
  body jsonb not null,
  inserted_at timestamptz not null default now(),
  check (account not in ('A1','B1') or scope='PUBLIC'),
+ check (body ?& array['schema','id','sha256','timeline','account','scope','occurred_at','available_at','payload']),
  check (body->>'schema'='dot-projection-v1' and body->>'id'=id
     and body->>'sha256'=sha256 and body->>'timeline'=timeline
     and body->>'account'=account and body->>'scope'=scope),

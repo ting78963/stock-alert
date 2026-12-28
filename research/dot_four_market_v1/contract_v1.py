@@ -4,7 +4,7 @@ import sqlite3
 from engine import canon,digest,ts,ACCOUNTS
 from governance_v1 import require,utcnow
 
-KINDS={"summary","position","trade","decision","performance","counterfactual",
+KINDS={"dashboard","summary","position","trade","decision","performance","counterfactual",
        "discussion","hypothesis","validation","knowledge","case","strategy","heartbeat","sync_status"}
 FORBIDDEN=("password","private_key","service_role","authorization","access_token","api_key","secret")
 def safe(v):

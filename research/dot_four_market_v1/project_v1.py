@@ -102,15 +102,34 @@ class SupabaseTransport:
         req=urllib.request.Request(url,data=None if data is None else canon(data).encode(),headers=h)
         try:
             with urllib.request.build_opener(NoRedirect).open(req,timeout=15) as r:return r.read()
+        except urllib.error.HTTPError as e:
+            code=e.code
+            try:
+                detail=json.loads(e.read(4096)).get("code","")
+                detail=detail if re.fullmatch(r"[A-Za-z0-9_]{1,24}",str(detail)) else ""
+            except Exception:detail=""
+            finally:e.close()
+            raise RuntimeError("SUPABASE_HTTP_"+str(code)+"_"+str(detail)) from None
         except (OSError,urllib.error.URLError):
             raise RuntimeError("Supabase transport failed; pending remains unacknowledged") from None
     def put_readback(self,e):
         verify(e)
-        self.request(self.url+"?on_conflict=id",dict(id=e["id"],sha256=e["sha256"],body=e,
-            timeline=e["timeline"],account=e["account"],scope=e["scope"]))
+        import time
+        data=dict(id=e["id"],sha256=e["sha256"],body=e,
+                  timeline=e["timeline"],account=e["account"],scope=e["scope"])
+        for attempt in range(3):
+            try:
+                self.request(self.url+"?on_conflict=id",data)
+                break
+            except RuntimeError as exc:
+                # A bounded retry allows a slightly faster local clock to meet
+                # the server's available_at constraint. Persistent errors stay pending.
+                if str(exc)!="SUPABASE_HTTP_400_23514" or attempt==2:raise
+                time.sleep(2*(attempt+1))
         query=urllib.parse.urlencode({"id":"eq."+e["id"],"select":"id,sha256,body"})
         rows=json.loads(self.request(self.url+"?"+query))
         require(len(rows)==1 and rows[0]["sha256"]==e["sha256"] and rows[0]["body"]==e,"cloud readback mismatch")
+        verify(rows[0]["body"])
         return dict(id=e["id"],sha256=e["sha256"])
 
 def main():
