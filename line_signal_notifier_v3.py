@@ -159,11 +159,11 @@ def _market_latest_completed_day(as_of_day):
             return None
         # Reuse the existing frozen official calendar without network calls.
         # Unknown weekdays (including unsupported years) remain fail-closed.
-        from twse_session_gate_v1 import TWSE_2026_CLOSED, EXTRAORDINARY_CLOSED_DAYS
+        from twse_session_gate_v1 import TWSE_FROZEN_CLOSED, EXTRAORDINARY_CLOSED_DAYS
         required_through = signal_day - timedelta(days=1)
         cursor = covered + timedelta(days=1)
         while cursor <= required_through:
-            if (cursor.weekday() < 5 and cursor not in TWSE_2026_CLOSED
+            if (cursor.weekday() < 5 and cursor not in TWSE_FROZEN_CLOSED
                     and cursor not in EXTRAORDINARY_CLOSED_DAYS):
                 return None
             cursor += timedelta(days=1)
