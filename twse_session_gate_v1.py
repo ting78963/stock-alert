@@ -25,6 +25,19 @@ TWSE_2026_CLOSED = frozenset(date.fromisoformat(x) for x in (
     "2026-10-26", "2026-12-25",
 ))
 
+# Frozen from TWSE's published 116 (2027) annual trading calendar:
+# https://www.twse.com.tw/holidaySchedule/holidaySchedule?queryYear=116&response=html
+# Only non-trading weekdays; weekends are already handled by the local check.
+# Feb 2–3 are settlement-only days, not trading sessions.
+TWSE_2027_CLOSED = frozenset(date.fromisoformat(x) for x in (
+    "2027-01-01", "2027-02-02", "2027-02-03", "2027-02-04",
+    "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10",
+    "2027-03-01", "2027-04-05", "2027-04-06", "2027-04-30",
+    "2027-06-09", "2027-09-15", "2027-09-28", "2027-10-11",
+    "2027-10-25", "2027-12-24", "2027-12-31",
+))
+TWSE_FROZEN_CLOSED = TWSE_2026_CLOSED | TWSE_2027_CLOSED
+
 def _ymd(x):
     s=str(x or "").strip().replace("/","-")
     digits=''.join(ch for ch in s if ch.isdigit())
