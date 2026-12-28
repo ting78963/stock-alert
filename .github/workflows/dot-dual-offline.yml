@@ -18,3 +18,8 @@ jobs:
         env:
           PYTHONPATH: research
         run: python -m unittest discover -s research -p 'test_money_flow_dual_*.py' -v
+
+      - name: Run four-account close-event research tests
+        env:
+          PYTHONPATH: research
+        run: python -m unittest discover -s research/dot_four_market_v1 -p 'test_*.py' -v
