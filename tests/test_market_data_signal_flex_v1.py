@@ -276,6 +276,68 @@ class MarketFlexTests(TestCase):
             lines = market_data_lines(event, db)
         self.assertFalse(any("籌碼集中度" in value for value in lines))
 
+
+    def test_official_2027_closures_keep_latest_chip_on_full_cards(self):
+        # Prior completed session and the first session after each holiday block.
+        cases = (
+            ("2026-12-31", "2027-01-04"),
+            ("2027-02-01", "2027-02-11"),
+            ("2027-02-26", "2027-03-02"),
+            ("2027-04-02", "2027-04-07"),
+            ("2027-04-29", "2027-05-03"),
+            ("2027-06-08", "2027-06-10"),
+            ("2027-09-14", "2027-09-16"),
+            ("2027-09-27", "2027-09-29"),
+            ("2027-10-08", "2027-10-12"),
+            ("2027-10-22", "2027-10-26"),
+            ("2027-12-23", "2027-12-27"),
+            ("2027-12-30", "2028-01-03"),
+        )
+        for previous, signal_day in cases:
+            db = self.root / (previous + ".sqlite3")
+            _market_db(db, chip_day=previous)
+            _taiex_store(self.taiex, covered=previous, rows=(previous,))
+            with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}), \
+                 patch("twse_session_gate_v1.fetch_schedule", side_effect=AssertionError("network")), \
+                 patch("urllib.request.urlopen", side_effect=AssertionError("network")):
+                for grade in ("P1", "A", "B", "C"):
+                    with self.subTest(signal_day=signal_day, grade=grade):
+                        event = dict(_event(), date=signal_day, signal_class=grade)
+                        final = add_market_data_to_flex(build_flex(event), event, db)
+                        rendered = _texts(final)
+                        self.assertIn("籌碼集中度", rendered)
+                        self.assertIn(previous[5:].replace("-", "/") + " 資料", rendered)
+                        for value in ("1日", "-7.74%", "3日", "+3.70%", "5日", "+5.50%"):
+                            self.assertIn(value, rendered)
+                        self.assertIn("10月營收", rendered)
+
+    def test_2027_missing_session_or_unsupported_weekday_still_hides_chip(self):
+        cases = (
+            ("2026-12-30", "2027-01-04"),  # Dec 31 trading missing
+            ("2027-02-01", "2027-02-12"),  # Feb 11 trading missing
+            ("2027-12-30", "2028-01-04"),  # unsupported 2028 weekday
+        )
+        for previous, signal_day in cases:
+            with self.subTest(signal_day=signal_day):
+                db = self.root / ("missing-" + signal_day + ".sqlite3")
+                _market_db(db, chip_day=previous)
+                _taiex_store(self.taiex, covered=previous, rows=(previous,))
+                event = dict(_event(), date=signal_day)
+                with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+                    final = add_market_data_to_flex(build_flex(event), event, db)
+                self.assertNotIn("籌碼集中度", _texts(final))
+                self.assertIn("10月營收", _texts(final))
+
+    def test_new_year_rejects_stale_chip_even_with_current_taiex(self):
+        event = dict(_event(), date="2027-01-04")
+        _taiex_store(self.taiex, covered="2026-12-31", rows=("2026-12-31",))
+        db = self.root / "stale-new-year.sqlite3"
+        _market_db(db, chip_day="2026-12-30")
+        with patch.dict(os.environ, {"TAIEX_HISTORY_PATH": str(self.taiex)}):
+            final = add_market_data_to_flex(build_flex(event), event, db)
+        self.assertNotIn("籌碼集中度", _texts(final))
+        self.assertIn("10月營收", _texts(final))
+
     def test_stale_chip_is_omitted_but_revenue_is_retained(self):
         stale = self.root / "stale.sqlite3"
         _market_db(stale, chip_day="2026-12-03")
