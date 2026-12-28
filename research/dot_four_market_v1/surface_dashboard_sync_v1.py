@@ -8,6 +8,7 @@ from engine import digest,canon
 from governance_v1 import utcnow
 from project_v1 import deliver,SupabaseTransport
 from research_loop_v1 import cycle
+from hamilton_inbox_v1 import receive
 
 def session_from_profile(root):
     # Existing Windows installation may lack the optional IANA database.
@@ -63,6 +64,13 @@ def run(a,session):
     cfg,auth=session
     token=auth()
     t=SupabaseTransport(cfg["URL"],cfg["PUBLISHABLE_KEY"],token)
+    try:
+        received=receive(a.root,t)
+        inbox_status="RECEIPT_CHECK_OK"
+    except Exception as exc:
+        # Inbox failure must not interrupt independent dashboard publication.
+        received=None
+        inbox_status="BLOCKED_"+type(exc).__name__
     cycle(a.forward,a.root)
     staged=stage(a.root,a.forward,a.history,a.heartbeat)
     sent=deliver(Path(a.root)/"dashboard-outbox-v1.sqlite3",t)
@@ -77,7 +85,7 @@ def run(a,session):
                 e=json.loads(row[0])
                 repeat_ok=t.put_readback(e)==t.put_readback(e)
         finally:db.close()
-    return dict(at=utcnow(),staged=staged,acknowledged=sent,delete_denied=probe,
+    return dict(at=utcnow(),staged=staged,inbox_received=received,inbox_status=inbox_status,acknowledged=sent,delete_denied=probe,
                 repeat_readback=repeat_ok,status="READBACK_OK")
 
 def main():

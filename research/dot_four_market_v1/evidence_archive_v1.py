@@ -29,7 +29,8 @@ class Archive:
         return True
     def brief(self,*,day,flex,generated_at,published_at,source_ref,version,target):
         now=self.clock()
-        require(source_ref and version and flex and type(target) in (int,float) and 0<=target<=100,"brief evidence")
+        require(source_ref and version and flex and
+                (target is None or (type(target) in (int,float) and 0<=target<=100)),"brief evidence")
         require(ts(generated_at)<=ts(published_at)<=now,"brief timestamps")
         payload={"flex":flex,"trend":{"waterline":{"target":target}}}
         envelope=dict(day=day,payload=payload,generated_at=ts(generated_at),
