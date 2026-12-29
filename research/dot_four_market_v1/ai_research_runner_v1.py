@@ -60,6 +60,10 @@ class Usage:
         try:
             rows = self.db.execute("SELECT id,stage,category,tokens,payload FROM usage WHERE week=?",
                                    (week,)).fetchall()
+            reserved = {key: n for key, stage, cat, n, payload in rows if stage == "reserve"}
+            require(not any(stage == "settle" and key in reserved and n > reserved[key]
+                            for key, stage, cat, n, payload in rows),
+                    "prior overrun requires review")
             used = {}
             for key, stage, cat, n, payload in rows:
                 if stage in ("reserve", "observed"):
@@ -108,7 +112,7 @@ class Usage:
         self.db.commit()
 
 
-def run(context, category, usage_path, *, reserve_tokens, exploration=False, quota=None):
+def run(context, category, usage_path, *, reserve_tokens, exploration=False, quota=None, timeout_seconds=180):
     require(isinstance(context, dict) and context.get("account") in ("A2", "B2")
             and context.get("timeline") in ("HISTORICAL", "FORWARD")
             and context.get("event_id") and context.get("available_at")
@@ -116,6 +120,7 @@ def run(context, category, usage_path, *, reserve_tokens, exploration=False, quo
             "dated active-account context required")
     quota_status = quota_policy(quota, category)
     require(quota_status != "DEFER", "account quota defers AI")
+    require(type(timeout_seconds) is int and 1 <= timeout_seconds <= 180, "runner timeout")
     exe = shutil.which("codex")
     require(exe, "Codex CLI unavailable")
     env = dict(os.environ)
@@ -136,7 +141,7 @@ def run(context, category, usage_path, *, reserve_tokens, exploration=False, quo
         proc = subprocess.run([exe, "exec", "--ignore-user-config", "--no-subagents",
             "--web-search", "disabled", "--ephemeral", "--sandbox", "read-only",
             "--json", "--skip-git-repo-check", "-"], input=prompt, capture_output=True,
-            text=True, encoding="utf-8", env=env, timeout=180)
+            text=True, encoding="utf-8", env=env, timeout=timeout_seconds)
         events = []
         for line in proc.stdout.splitlines():
             try:

@@ -65,7 +65,7 @@ class Archive:
                 if ts(r["available_at"])>=at(r["day"],"09:00:00"):continue
                 prev=out["briefs"].get(r["day"])
                 if not prev or prev["available_at"]<r["available_at"]:out["briefs"][r["day"]]=r
-            else:
+            elif kind in ("bar", "index"):
                 key=(kind,r["day"],r.get("symbol","INDEX"))
                 if key not in selected or ts(selected[key]["available_at"])<ts(r["available_at"]):selected[key]=r
         for (kind,_,_),r in selected.items():out["bars" if kind=="bar" else "index"].append(r)
