@@ -2,7 +2,7 @@
 import argparse,json,sys,time,zoneinfo,urllib.error,urllib.request
 from datetime import timedelta,timezone
 from pathlib import Path
-from dashboard_v1 import snapshot
+from two_account_dashboard_v1 import snapshot
 from contract_v1 import Store,envelope
 from engine import digest,canon
 from governance_v1 import utcnow
