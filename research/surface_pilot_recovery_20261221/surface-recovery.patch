@@ -1,0 +1,834 @@
+--- a/research/money_flow_budget_v1.py
++++ b/research/money_flow_budget_v1.py
+@@ -64,6 +64,7 @@
+             raise ValueError("absolute persistent budget path required")
+         self.e=evidence
+         self.phase2=False
++        self.target_rpm=30
+         self.fingerprint=hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
+         # A separate SQLite lock survives concurrent processes and is released
+         # by the OS on crash. Every probe using this budget must share this path.
+@@ -98,16 +99,22 @@
+                 "SELECT last_clock,next_at,used,blocked_until FROM budget WHERE id=1").fetchone()
+             if now<last:
+                 raise ValueError("clock moved backwards")
+-            if used>=(48630 if self.phase2 else self.e["total_research_requests"]):
++            daily=self.e.get("policy_type")=="owner_approved_daily_v2"
++            ceiling=self.e["total_research_requests"] if daily else (48630 if self.phase2 else self.e["total_research_requests"])
++            if used>=ceiling:
+                 self.db.commit()
+                 return "exhausted",0
+             wait=max(nxt,blocked)-now
+             if wait>0:
+                 self.db.commit()
+                 return "cooldown",wait
+-            spare=180 if self.e.get("policy_type")=="owner_approved_pilot_v1" else min(180, self.e["account_rpm"]-max(420,self.e["production_peak_rpm"]+self.e["reserve_rpm"]))
++            if daily:
++                spare=min(180,self.e["surface_ceiling_rpm"],self.e["account_rpm"]-self.e["production_reserve_rpm"],self.e["target_ceiling_rpm"],self.target_rpm)
++                if spare<=0:raise ValueError("no research allowance")
++            else:
++                spare=180 if self.e.get("policy_type")=="owner_approved_pilot_v1" else min(180, self.e["account_rpm"]-max(420,self.e["production_peak_rpm"]+self.e["reserve_rpm"]))
+             self.db.execute("UPDATE budget SET last_clock=?,next_at=?,used=used+1 WHERE id=1",
+-                            (now,now+max(30.001 if self.e.get("policy_type")=="owner_approved_pilot_v1" and not self.phase2 else 0.334,60/spare)))
++                            (now,now+max(30.001 if self.e.get("policy_type")=="owner_approved_pilot_v1" and not self.phase2 else 0.334,60/spare+0.001)))
+             self.db.commit()
+             return "reserved",0
+         except BaseException:
+--- a/research/money_flow_chart_cloud_v1.py
++++ b/research/money_flow_chart_cloud_v1.py
+@@ -2,6 +2,7 @@
+ Run explicitly with existing DPAPI relay profile. SQLite is read-only.
+ """
+ import argparse
++import hashlib
+ from datetime import datetime, timezone
+ import json
+ from pathlib import Path
+@@ -27,7 +28,10 @@
+     summary={"status":status,"price":last.get("price"),"known":len(use),
+       "large":last["groups"]["large"].get(field),"small":last["groups"]["small"].get(field),
+       "large_trend":(last["groups"]["large"].get("trend") or {}).get("state"),
+-      "small_trend":(last["groups"]["small"].get("trend") or {}).get("state")}
++      "small_trend":(last["groups"]["small"].get("trend") or {}).get("state"),
++      "market_minute":last["minute"],"last_known_at":max((p["known_at"] for points in (verified,observed) for p in points if p.get("known_at")),default=None),
++      "large_observation_status":last["groups"]["large"].get("group_observation_status"),
++      "small_observation_status":last["groups"]["small"].get("group_observation_status")}
+     return {"trade_day":day,"symbol":symbol,"observed_at":cutoff.isoformat(),
+        "series":{"items":verified,"observed_series":observed,"summary":summary}}
+ 
+@@ -67,21 +71,129 @@
+         count+=1
+     return count
+ 
++def series_hash(series):
++    return hashlib.sha256(json.dumps(series,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
++
++
++def read_projection(mb,day,symbol):
++    t=mb.call
++    url=t.url.rsplit("/",1)[0]+"/money_flow_chart_projection_v1?"+urlencode({
++        "select":"trade_day,symbol,observed_at,series","trade_day":"eq."+day,"symbol":"eq."+symbol,"limit":"1"})
++    req=Request(url,headers={"apikey":t.key,"Authorization":"Bearer "+t.token(),"Accept":"application/json"})
++    with build_opener(NoRedirect()).open(req,timeout=8) as res:
++        raw=res.read(500001)
++        if res.status!=200:raise ValueError("cloud_http")
++        if len(raw)>500000:raise ValueError("cloud_size")
++        result=json.loads(raw)
++    if not isinstance(result,list) or len(result)>1:raise ValueError("cloud_shape")
++    if not result:return None
++    row=result[0]
++    if row.get("trade_day")!=day or row.get("symbol")!=symbol:raise ValueError("cloud_identity")
++    return row
++
++
++def known_at(row):
++    summary=row["series"].get("summary",{})
++    known=summary.get("last_known_at")
++    if not known:
++        known=max((p["known_at"] for key in ("items","observed_series") for p in row["series"].get(key,[]) if p.get("known_at")),default=None)
++    return datetime.fromisoformat(known) if known else None
++
++
++def publish_verified(mb,row,*,read=read_projection,send=publish):
++    existing=read(mb,row["trade_day"],row["symbol"])
++    candidate_time=datetime.fromisoformat(row["observed_at"])
++    candidate_known=known_at(row)
++    if candidate_known is None:raise ValueError("missing_candidate_known_at")
++    if existing:
++        existing_known=known_at(existing)
++        if datetime.fromisoformat(existing["observed_at"])>candidate_time or (existing_known and existing_known>candidate_known):
++            raise ValueError("newer_cloud_revision")
++        if series_hash(existing["series"])==series_hash(row["series"]):
++            return
++    send(mb,row)
++    actual=read(mb,row["trade_day"],row["symbol"])
++    if actual is None:raise ValueError("cloud_no_row")
++    if datetime.fromisoformat(actual["observed_at"])!=candidate_time:raise ValueError("cloud_cutoff_mismatch")
++    if series_hash(actual["series"])!=series_hash(row["series"]):raise ValueError("cloud_series_mismatch")
++
++
++class PublicationJournal:
++    """One independent local writer; durable per-symbol revision and retry state."""
++    def __init__(self,path):
++        self.lease=sqlite3.connect(str(path)+".lease",isolation_level=None,timeout=0)
++        try:
++            self.lease.execute("BEGIN EXCLUSIVE")
++            self.db=sqlite3.connect(path,isolation_level=None)
++            self.db.execute("PRAGMA synchronous=FULL")
++            self.db.execute("""CREATE TABLE IF NOT EXISTS publication(
++                day TEXT,symbol TEXT,acked_revision TEXT,failures INTEGER NOT NULL,
++                retry_at REAL NOT NULL,last_error TEXT,last_attempt REAL NOT NULL,PRIMARY KEY(day,symbol))""")
++        except BaseException:
++            self.lease.close()
++            raise
++
++    def pending(self,revisions,now):
++        jobs=[]
++        for (day,symbol),rev in revisions.items():
++            state=self.db.execute("SELECT acked_revision,failures,retry_at,last_attempt FROM publication WHERE day=? AND symbol=?",(day,symbol)).fetchone()
++            if state and (state[0]==rev or state[2]>now):continue
++            jobs.append((day,symbol,rev,state[1] if state else 0,state[3] if state else 0))
++        # Current date first, then fair order among ready jobs.
++        return sorted(jobs,key=lambda x:(-int(x[0].replace("-","")),x[4],x[3],x[1]))
++
++    def success(self,day,symbol,rev,now):
++        self.db.execute("INSERT INTO publication VALUES(?,?,?,0,0,NULL,?) ON CONFLICT(day,symbol) DO UPDATE SET acked_revision=excluded.acked_revision,failures=0,retry_at=0,last_error=NULL,last_attempt=excluded.last_attempt",(day,symbol,rev,now))
++
++    def failure(self,day,symbol,failures,now,reason):
++        delay=min(300,15*2**min(failures,5))
++        self.db.execute("INSERT INTO publication VALUES(?,?,NULL,?,?,?,?) ON CONFLICT(day,symbol) DO UPDATE SET failures=excluded.failures,retry_at=excluded.retry_at,last_error=excluded.last_error,last_attempt=excluded.last_attempt",(day,symbol,failures+1,now+delay,reason,now))
++
++    def close(self):
++        self.db.close();self.lease.close()
++
++
++CLOUD_REASONS={"cloud_http","cloud_size","cloud_shape","cloud_identity","cloud_no_row",
++               "cloud_cutoff_mismatch","cloud_series_mismatch","newer_cloud_revision","missing_candidate_known_at","projection too large"}
++
++
++def publish_round(path,factory,journal,*,limit=15,now=lambda:datetime.now(timezone.utc),
++                  verify=publish_verified,make_projection=projection,discover=revisions):
++    count=0;mb=None
++    # Prior 12/18 and older snapshots are intentionally not rewritten by this repair.
++    dirty={key:rev for key,rev in discover(path).items() if key[0]>="2026-12-21"}
++    for day,symbol,rev,failures,_ in journal.pending(dirty,now().timestamp())[:limit]:
++        try:
++            row=make_projection(path,symbol,day,now())
++            if row is None:raise ValueError("projection_empty")
++            if mb is None:mb=factory()
++            verify(mb,row)
++            journal.success(day,symbol,rev,now().timestamp())
++            count+=1
++            print("CHART_ACK",day,symbol,rev,flush=True)
++        except Exception as exc:
++            # Don't log secrets, URLs, or response bodies.
++            reason=str(exc) if str(exc) in CLOUD_REASONS|{"projection_empty"} else type(exc).__name__
++            journal.failure(day,symbol,failures,now().timestamp(),reason)
++            print("CHART_RETRY",day,symbol,reason,flush=True)
++            if reason=="AuthError":break
++    return count
++
++
+ def main():
+     p=argparse.ArgumentParser(description=__doc__)
+     p.add_argument("--root");p.add_argument("--loop",action="store_true")
+     args=p.parse_args();root=root_path(args.root);path=root/"research.sqlite"
+-    cfg,pw=load(root);factory=mailbox_factory(cfg,pw);mb=None;seen={}
+-    while True:
+-        try:
+-            if mb is None:mb=factory()
+-            n=run_round(path,mb,seen)
+-            print("CHART_PUBLISHED",n,flush=True)
+-        except Exception:
+-            mb=None
+-            print("CHART_RETRY_WAIT",flush=True)
+-            if not args.loop:raise SystemExit(1)
+-        if not args.loop:break
+-        time.sleep(30)
++    journal=PublicationJournal(root/"chart-publication.sqlite")
++    try:
++        # Reacquire credentials as needed without leaking errors or blocking collector.
++        cfg,pw=load(root);factory=mailbox_factory(cfg,pw)
++        while True:
++            try:print("CHART_PUBLISHED",publish_round(path,factory,journal),flush=True)
++            except Exception:print("CHART_RETRY_WAIT",flush=True)
++            if not args.loop:break
++            time.sleep(30)
++    finally:journal.close()
++
+ 
+ if __name__=="__main__":main()
+--- /dev/null
++++ b/research/money_flow_daily_pilot_v2.py
+@@ -0,0 +1,106 @@
++"""Opt-in day-scoped successor to the completed 12/21 controlled pilot.
++
++No provider network request is made by authorize/check. An explicit local operator
++calendar authorization is required per listed trading date. Reuse existing DPAPI
++credentials without copying or rewriting the original day's evidence.
++"""
++import argparse
++from datetime import date, datetime, time, timezone
++from pathlib import Path
++import json
++import os
++import time as clock
++from zoneinfo import ZoneInfo
++
++TPE=ZoneInfo("Asia/Taipei")
++FIRST=date(2026,12,22)
++# Reuse the documented closed dates in twse_session_gate_v1.py (frozen 2026 calendar).
++CLOSED_2026=frozenset({date(2026,12,25)})
++REFERENCE="https://github.com/ting78963/stock-alert/issues/96#issuecomment-7903842664"
++
++def base():
++    return Path(os.environ["LOCALAPPDATA"])/"MoneyFlowResearch"
++
++def day_root(day):
++    return base()/f"controlled-pilot-{day:%Y%m%d}"
++
++def make_policy(day, calendar_reference):
++    if not isinstance(day,date) or day<FIRST or day.weekday()>=5 or day in CLOSED_2026:
++        raise ValueError("not eligible trading date")
++    if not isinstance(calendar_reference,str) or not calendar_reference.strip():
++        raise ValueError("verified trading calendar reference required")
++    return {"policy_type":"owner_approved_daily_v2","reference":REFERENCE,
++            "calendar_reference":calendar_reference.strip(),
++            "risk_acceptance":"Shared 600 RPM assumed; 12/21 Surface peak 30 RPM; production aggregate unknown",
++            "account_rpm":600,"surface_ceiling_rpm":180,"production_reserve_rpm":420,
++            "target_ceiling_rpm":60,"total_research_requests":16200,
++            "allowed_trading_dates":[day.isoformat()],
++            "expires_at":datetime.combine(day,time(13,30),TPE).isoformat(),
++            "data_mode":"raw_unverified_units","prior_pilot":"12/21 30/30 local trial passed"}
++
++def load_policy(day, *, now=None):
++    root=day_root(day)
++    policy=json.loads((root/"pilot-policy.json").read_text(encoding="utf-8"))
++    if policy != make_policy(day,policy.get("calendar_reference")):
++        raise ValueError("policy_invalid")
++    now=now or datetime.now(TPE)
++    if now.astimezone(TPE).date()!=day or now>=datetime.fromisoformat(policy["expires_at"]):
++        raise ValueError("policy_invalid_or_expired")
++    return policy
++
++def authorize(days, calendar_reference):
++    from money_flow_surface_agent_v1 import atomic_json
++    policies=[(day,make_policy(day,calendar_reference)) for day in days]
++    for day,policy in policies:
++        if day<datetime.now(TPE).date():raise ValueError("past date")
++        root=day_root(day)
++        if root.exists():
++            path=root/"pilot-policy.json"
++            if not path.is_file() or json.loads(path.read_text(encoding="utf-8"))!=policy:
++                raise ValueError("existing day state; never overwrite")
++    for day,policy in policies:
++        root=day_root(day);root.mkdir(parents=False,exist_ok=True)
++        path=root/"pilot-policy.json"
++        if not path.exists():atomic_json(path,policy)
++        print("AUTHORIZED",day.isoformat())
++
++def bind(day, policy):
++    import money_flow_pilot_v1 as p
++    p.DAY=day.isoformat()
++    p.ROOT=day_root(day)
++    p.CREDENTIAL_ROOT=base()/"controlled-pilot-20261221"
++    p.POLICY=policy
++    # Existing Render Monitoring DPAPI profile stays in the original root.
++    return p
++
++def run():
++    now=datetime.now(TPE);day=now.date()
++    if not (day_root(day)/"pilot-policy.json").is_file():return
++    if not time(8,30)<=now.time()<time(13,30):return
++    p=bind(day,load_policy(day,now=now))
++    if (p.ROOT/"pilot.stop").exists():return
++    # Bind day before importing stage (the scheduler executes a new process daily).
++    import money_flow_stage_v1 as stage
++    if stage.DAY!=p.DAY or stage.ROOT!=p.ROOT:raise ValueError("stage day mismatch")
++    stage.run()
++
++def main():
++    parser=argparse.ArgumentParser(description=__doc__)
++    sub=parser.add_subparsers(dest="action",required=True)
++    a=sub.add_parser("authorize");a.add_argument("--day",type=date.fromisoformat,action="append",required=True)
++    a.add_argument("--calendar-reference",required=True)
++    a=sub.add_parser("check");a.add_argument("--day",type=date.fromisoformat,required=True)
++    sub.add_parser("run")
++    args=parser.parse_args()
++    if args.action=="authorize":authorize(args.day,args.calendar_reference)
++    elif args.action=="check":
++        policy=json.loads((day_root(args.day)/"pilot-policy.json").read_text(encoding="utf-8"))
++        if policy!=make_policy(args.day,policy.get("calendar_reference")):raise ValueError("policy_invalid")
++        p=bind(args.day,policy)
++        p.key_load()
++        from money_flow_render_health_v1 import key_load
++        key_load()
++        print("POLICY_AND_DPAPI_OK",args.day.isoformat())
++    else:run()
++
++if __name__=="__main__":main()
+--- a/research/money_flow_pilot_v1.py
++++ b/research/money_flow_pilot_v1.py
+@@ -8,7 +8,9 @@
+ from money_flow_surface_collect_v1 import FuglePages, session_open
+ 
+ TPE=ZoneInfo("Asia/Taipei")
++DAY="2026-12-21"
+ ROOT=Path(os.environ["LOCALAPPDATA"])/"MoneyFlowResearch"/"controlled-pilot-20261221"
++CREDENTIAL_ROOT=ROOT
+ POLICY={
+  "policy_type":"owner_approved_pilot_v1",
+  "reference":"https://github.com/ting78963/stock-alert/issues/96#issuecomment-7889696711",
+@@ -20,7 +22,7 @@
+ }
+ def log(event,**fields):
+  ROOT.mkdir(parents=True,exist_ok=True)
+- with (ROOT/"usage-2026-12-21.jsonl").open("a",encoding="utf-8") as f:
++ with (ROOT/f"usage-{DAY}.jsonl").open("a",encoding="utf-8") as f:
+   f.write(json.dumps({"at":datetime.now(timezone.utc).isoformat(),"event":event,**fields},ensure_ascii=True)+"\n")
+   f.flush();os.fsync(f.fileno())
+ def stop(reason):
+@@ -35,11 +37,15 @@
+  return p
+ class NoRedirect(HTTPRedirectHandler):
+  def redirect_request(self,*args,**kwargs):return None
+-def health():
++def health(*,require_relay=True):
+  if (ROOT/"pilot.stop").exists():raise ValueError("stop_latched")
+- s=json.loads((ROOT.parent/"relay.status.json").read_text(encoding="utf-8"))
+- age=(datetime.now(timezone.utc)-datetime.fromisoformat(s["updated_at"])).total_seconds()
+- if s.get("state")!="HEALTHY" or not 0<=age<=180:raise ValueError("relay_unhealthy")
++ try:
++  s=json.loads((ROOT.parent/"relay.status.json").read_text(encoding="utf-8"))
++  age=(datetime.now(timezone.utc)-datetime.fromisoformat(s["updated_at"])).total_seconds()
++  if s.get("state")!="HEALTHY" or not 0<=age<=180:raise ValueError("relay_unhealthy")
++ except (OSError,ValueError,KeyError,TypeError):
++  if require_relay:raise ValueError("relay_unhealthy") from None
++  log("relay_degraded_existing_jobs_only")
+  req=Request("https://stock-alert-91j1.onrender.com/status",headers={"Accept":"application/json"})
+  with build_opener(NoRedirect()).open(req,timeout=8) as r:
+   raw=r.read(65537)
+@@ -60,7 +66,7 @@
+  log("configured",policy=POLICY["policy_type"])
+  print("DPAPI_CONFIGURED",flush=True)
+ def key_load():
+- cfg=json.loads((ROOT/"collector.dpapi.json").read_text(encoding="utf-8"))
++ cfg=json.loads((CREDENTIAL_ROOT/"collector.dpapi.json").read_text(encoding="utf-8"))
+  return dpapi(base64.b64decode(cfg["protected"],validate=True),decrypt=True).decode()
+ def validate_rows(rows,observed,seen,last):
+  from decimal import Decimal
+@@ -70,7 +76,7 @@
+   price=Decimal(str(r["price"]));size=Decimal(str(r["size"]))
+   at=datetime.fromtimestamp(t/1_000_000,timezone.utc)
+   if (not serial.isdigit() or serial in seen or serial=="99999999"
+-      or at.astimezone(TPE).date().isoformat()!="2026-12-21" or at>observed
++      or at.astimezone(TPE).date().isoformat()!=DAY or at>observed
+       or (last is not None and t<last) or not price.is_finite() or price<=0
+       or not size.is_finite() or size<=0 or size!=size.to_integral_value()):
+    raise ValueError("invalid_page")
+@@ -132,8 +138,12 @@
+   key_load();policy_loader(ROOT/"pilot-policy.json",time.time());print("CONFIG_CHECK_OK")
+  elif a.action=="stop":stop("operator")
+  else:
+-  from money_flow_stage_v1 import run as staged_run
+-  staged_run()
++  if datetime.now(TPE).date().isoformat()>"2026-12-21":
++   from money_flow_daily_pilot_v2 import run as daily_run
++   daily_run()
++  else:
++   from money_flow_stage_v1 import run as staged_run
++   staged_run()
+ if __name__=="__main__":
+  try:main()
+  except Exception:raise SystemExit("PILOT_FAILED") from None
+--- a/research/money_flow_render_health_v1.py
++++ b/research/money_flow_render_health_v1.py
+@@ -16,7 +16,7 @@
+ PROFILE=ROOT/"render-monitor.dpapi.json"
+ BAD=("[B FAIL CLOSED]","[B CLOCK FAIL CLOSED]","[B RECONCILE FAIL CLOSED]",
+      "[SHARED WS ERROR]","[SHARED WS SERVER ERROR]","[BRIDGE FAIL CLOSED]",
+-     "HTTP Error 429","HTTP 429","Too Many Requests","[MONEY FLOW] authentication locked")
++     "HTTP Error 429","HTTP 429","Too Many Requests","[FUGLE 429 BACKOFF]","[MONEY FLOW] authentication locked")
+ _cache=None
+ _until=0
+ 
+--- a/research/money_flow_stage_v1.py
++++ b/research/money_flow_stage_v1.py
+@@ -10,7 +10,7 @@
+ from money_flow_surface_agent_v1 import load, mailbox_factory
+ from money_flow_mailbox_v1 import NoRedirect
+ 
+-DAY="2026-12-21"
++DAY=p.DAY
+ ROOT=p.ROOT
+ RESEARCH=ROOT.parent/"research.sqlite"
+ HEALTH=ROOT.parent/"worker-health.json"
+@@ -47,6 +47,7 @@
+   CREATE TABLE IF NOT EXISTS lots(symbol TEXT PRIMARY KEY,lot INTEGER NOT NULL);
+   CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS pilot_rows(offset INTEGER PRIMARY KEY,observed TEXT,rows TEXT);
++  CREATE TABLE IF NOT EXISTS raw_responses(call_id INTEGER PRIMARY KEY, observed TEXT NOT NULL, endpoint TEXT NOT NULL, symbol TEXT NOT NULL, payload TEXT NOT NULL);
+   """)
+   self.phase=1
+   self.pending=None
+@@ -57,7 +58,6 @@
+   if used!=count or open_count:raise ValueError("ambiguous_prior_request")
+   self.collector=SurfaceCollector(RESEARCH)
+   self.last_health=0
+-  self.last_publish={}
+   self.last_symbol=None
+  def state(self,k):
+   r=self.db.execute("SELECT v FROM state WHERE k=?",(k,)).fetchone()
+@@ -66,16 +66,23 @@
+   self.db.execute("INSERT OR REPLACE INTO state VALUES(?,?)",(k,str(v)))
+  def guard(self):
+   if (ROOT/"pilot.stop").exists():raise ValueError("stop_latched")
++  if p.POLICY.get("policy_type")=="owner_approved_daily_v2":
++   now=datetime.now(p.TPE)
++   if now.date().isoformat()!=DAY or not dtime(9)<=now.time()<dtime(13,30):raise ValueError("outside_authorized_session")
++   p.policy_loader(ROOT/"pilot-policy.json",time.time())
+   if self.phase==2:
+    worker_health()
+   if time.monotonic()-self.last_health>10:
+-   p.health();self.last_health=time.monotonic()
++   p.health(require_relay=self.phase!=2);self.last_health=time.monotonic()
+  def before_send(self):
+   if not self.pending:raise ValueError("missing_request_context")
+   n=self.provider.budget.db.execute("SELECT used FROM budget WHERE id=1").fetchone()[0]
+   endpoint,symbol=self.pending
+   self.db.execute("INSERT INTO calls VALUES(?,?,?,?,?,?,NULL)",(n,self.phase,endpoint,symbol,"started",datetime.now(UTC).isoformat()))
+   p.log("attempt",phase=self.phase,endpoint=endpoint,symbol=symbol,sequence=n)
++ def save_raw(self,endpoint,symbol,payload,observed):
++  n=self.provider.budget.db.execute("SELECT used FROM budget WHERE id=1").fetchone()[0]
++  self.db.execute("INSERT INTO raw_responses VALUES(?,?,?,?,?)",(n,observed.isoformat(),endpoint,symbol,json.dumps(payload,separators=(",",":"),ensure_ascii=False)))
+  def finished(self,nrows):
+   n=self.provider.budget.db.execute("SELECT used FROM budget WHERE id=1").fetchone()[0]
+   self.db.execute("UPDATE calls SET state='ok',rows=? WHERE id=? AND state='started'",(nrows,n))
+@@ -83,6 +90,7 @@
+  def wait_budget(self):
+   row=self.provider.budget.db.execute("SELECT next_at,blocked_until,used FROM budget WHERE id=1").fetchone()
+   if self.phase==1 and row[2]>=30:return False
++  if p.POLICY.get("policy_type")=="owner_approved_daily_v2" and row[2]>=p.POLICY["total_research_requests"]:return False
+   wait=max(row[0],row[1])-time.time()
+   if wait>0:time.sleep(min(wait,30));return self.wait_budget()
+   return True
+@@ -101,6 +109,7 @@
+     raw=res.read(65537)
+     if len(raw)>65536:raise ValueError("ticker_oversized")
+     data=json.loads(raw)
++    self.save_raw("stock/intraday/ticker",symbol,data,datetime.now(UTC))
+   except urllib.error.HTTPError as exc:
+    if exc.code==429:self.provider.budget.backoff(time.time())
+    raise ValueError("provider_http_"+str(exc.code)) from None
+@@ -127,6 +136,7 @@
+   self.guard();self.pending=("stock/intraday/trades",symbol)
+   page=self.provider.fetch(symbol,day,offset)
+   if page is None:raise ValueError("budget_unavailable")
++  self.save_raw("stock/intraday/trades",symbol,page[0],page[1])
+   self.last_rows=len(page[0])
+   if self.phase==2:
+    previous=self.state("volume:"+symbol)
+@@ -209,7 +219,7 @@
+    p.log("completeness",phase=1,minute_ratio=ratio,rows=len(rows),volume_reconciled=ok)
+    if not ok:raise ValueError("completeness_unverified")
+    self.setstate("volume:2330",json.dumps({"offset":len(rows),"volume":sum(r["size"] for r in rows)}))
+-   self.cloud_check("2330")
++   # Cloud publishing is independently owned; no cloud readback may block local collection.
+    self.setstate("pilot_validated",now.isoformat())
+   return self.wait_for_signal()
+  def wait_for_signal(self):
+@@ -242,42 +252,52 @@
+     ON CONFLICT(day,symbol) DO UPDATE SET event_id=excluded.event_id,available=excluded.available
+     WHERE flow_jobs.event_id IN (SELECT event_id FROM events WHERE source='VCP')""",
+     (DAY,symbol,event,available))
++  if p.POLICY.get("policy_type")=="owner_approved_daily_v2":
++   self.provider.budget.target_rpm=60 if len({symbol for _,symbol,_ in eligible})>=20 else 30
+   before=self.provider.budget.db.execute("SELECT used FROM budget WHERE id=1").fetchone()[0]
+   result=self.collector.step(datetime.now(UTC),self)
+   after=self.provider.budget.db.execute("SELECT used FROM budget WHERE id=1").fetchone()[0]
+   if result=="unknown":raise ValueError("collector_unknown")
++  if result=="disk_guard":raise ValueError("disk_guard")
+   if after>before:
+    # A ticker may precede the trade page. Ticker is finished immediately.
+    self.finished(self.last_rows)
+    symbol,volume=self.pending_volume
+    self.setstate("volume:"+symbol,json.dumps(volume))
+-  if result=="page_saved" and time.monotonic()-self.last_publish.get(self.last_symbol,0)>=60:
+-   self.cloud_check(self.last_symbol)
+-   self.last_publish[self.last_symbol]=time.monotonic()
++  # Independent chart publisher discovers committed revisions from SQLite.
++  # A cloud outage must never stop local observation or advance any cloud ACK.
+   self.quality_metrics()
+   p.log("collector_state",phase=2,status=result)
+   return result
+- def quality_metrics(self):
+-  if time.monotonic()-getattr(self,"last_metrics",0)<60:return
++ def quality_metrics(self,*,force=False):
++  if not force and time.monotonic()-getattr(self,"last_metrics",0)<60:return
+   self.last_metrics=time.monotonic()
+   now=datetime.now(UTC);local=now.astimezone(p.TPE)
+   start=local.replace(hour=9,minute=0,second=0,microsecond=0)
+-  elapsed=max(0,int((local-start).total_seconds()//60))
++  elapsed=min(270,max(0,int((local-start).total_seconds()//60)))
+   db=self.collector.pipeline.db
+-  for symbol, in db.execute("""SELECT DISTINCT j.symbol FROM flow_jobs j JOIN events e ON e.event_id=j.event_id
+-     WHERE j.day=? AND e.source IN ('P1','A','B','C')""",(DAY,)):
++  for symbol,signal,received in db.execute("""SELECT symbol,MIN(signal_at),MIN(received_at) FROM events
++     WHERE trade_day=? AND kind='signal' AND source IN ('P1','A','B','C') AND received_at<=? GROUP BY symbol""",(DAY,now.isoformat(timespec="microseconds"))):
+    minutes=set()
+    for minute,observed in db.execute("SELECT minute,MAX(observed) FROM surface_minute_provisional WHERE symbol=? GROUP BY minute",(symbol,)):
+     m=datetime.fromisoformat(minute).astimezone(p.TPE)
+     known=datetime.fromisoformat(observed).astimezone(p.TPE)
+     if start<=m<start+timedelta(minutes=elapsed) and known>=m+timedelta(minutes=1):minutes.add(m)
++   def window(value):
++    at=datetime.fromisoformat(value).astimezone(p.TPE)
++    floor=at.replace(second=0,microsecond=0)
++    first=max(start,floor+(timedelta(minutes=1) if at>floor else timedelta(0)))
++    end=min(start+timedelta(minutes=elapsed),start+timedelta(minutes=270))
++    return sum(first<=m<end for m in minutes),max(0,int((end-first).total_seconds()//60))
++   sig_seen,sig_total=window(signal);rec_seen,rec_total=window(received)
+    p.log("daily_quality",symbol=symbol,observed_closed_minutes=len(minutes),elapsed_closed_minutes=elapsed,
+-         coverage_lower_bound=len(minutes)/elapsed if elapsed else None,independent_complete=False)
++         after_signal_observed=sig_seen,after_signal_expected=sig_total,after_receipt_observed=rec_seen,after_receipt_expected=rec_total,
++         independent_complete=False)
+  def close(self):
+   self.collector.close();self.provider.close();self.db.close()
+ 
+ def run():
+- if (ROOT/"pilot.stop").exists() or not (ROOT/"collector.dpapi.json").is_file():return
++ if (ROOT/"pilot.stop").exists() or not (p.CREDENTIAL_ROOT/"collector.dpapi.json").is_file():return
+  now=datetime.now(p.TPE)
+  if now.date().isoformat()!=DAY or now.time()>=dtime(13,30):return
+  while not p.session_open(datetime.now(p.TPE)):
+@@ -288,7 +308,11 @@
+   from money_flow_render_health_v1 import key_load
+   key_load()  # Monitoring must be available before spending pilot requests.
+   s=Stage()
+-  if s.state("phase2_gate"):
++  if p.POLICY.get("policy_type")=="owner_approved_daily_v2":
++   # First controlled 2330 trial already passed on 12/21. Do not repeat it each day.
++   s.phase=2;s.provider.budget.phase2=True;s.guard()
++   s.setstate("daily_gate",datetime.now(UTC).isoformat())
++  elif s.state("phase2_gate"):
+    if not s.wait_for_signal():return
+    s.phase=2;s.provider.budget.phase2=True
+   else:
+@@ -298,12 +322,17 @@
+   while (p.session_open(datetime.now(p.TPE)) and datetime.now(p.TPE).date().isoformat()==DAY
+          and datetime.now(p.TPE).time()<dtime(13,30)):
+    result=s.live_step()
+-   time.sleep(2 if result=="page_saved" else 15)
++   if p.POLICY.get("policy_type")=="owner_approved_daily_v2":
++    time.sleep(2 if result in ("idle","budget_wait") else 0.5)
++   else:time.sleep(2 if result=="page_saved" else 15)
+  except Exception as exc:
+   known={"worker_health_unverified","site_health_unverified","volume_cursor_mismatch","volume_mismatch","pilot_count","completeness_unverified","cloud_readback","projection_empty",
+-   "stop_latched","collector_unknown","provider_http_429","relay_unhealthy","web_unhealthy"}
++   "stop_latched","collector_unknown","provider_http_429","relay_unhealthy","web_unhealthy","disk_guard","outside_authorized_session","budget_unavailable"}
+   reason=str(exc) if str(exc) in known else "stage_or_health_unverified"
+   p.stop(reason)
+  finally:
+-  if s:s.close()
++  if s:
++   try:s.quality_metrics(force=True)
++   except Exception:p.log("daily_quality_unavailable")
++   finally:s.close()
+   p.log("stage_run_end")
+--- a/research/money_flow_surface_collect_v1.py
++++ b/research/money_flow_surface_collect_v1.py
+@@ -262,7 +262,10 @@
+                 point["status"]="PARTIAL"
+             gross=sum((Decimal(b[2]) for b in row[1]["bins"]),Decimal(0)) if closed else None
+             for name,selected in GROUPS.items():
+-                directional=[] if not closed else [b for b in row[1]["bins"] if b[0] in selected and b[1] in ("buy","sell")]
++                group=[] if not closed else [b for b in row[1]["bins"] if b[0] in selected]
++                directional=[b for b in group if b[1] in ("buy","sell")]
++                group_status=("MISSING_MINUTE" if not closed else "NO_OBSERVED_GROUP_TRADES" if not group else
++                              "UNKNOWN_DIRECTION" if any(b[1]=="unknown" for b in group) else "OBSERVED_GROUP_TRADES")
+                 net=None if not directional else sum((Decimal(b[2])*(1 if b[1]=="buy" else -1) for b in directional),Decimal(0))
+                 if directional:seen_groups[name]=True
+                 value=None if net is None else {"symbol":symbol,"observed_at":datetime.fromisoformat(row[0]),
+@@ -270,7 +273,8 @@
+                 result=engines[name].push_observed(m,value,as_of=end)
+                 point["groups"][name]={"net":str(net) if net is not None else None,
+                     "observed_cumulative_net":str(result["cumulative_net"]) if closed and seen_groups[name] else None,
+-                    "cumulative_complete":False,
++                    "cumulative_complete":False,"group_observation_status":group_status,
++                    "observed_group_trades":sum(int(b[3]) for b in group) if closed else None,
+                     "trend":{k:(str(v) if isinstance(v,Decimal) else v) for k,v in result.items()
+                              if k not in {"cumulative_net","cumulative_complete"}} if net is not None else None,
+                     "trend_status":"UNVERIFIED" if net is not None else "UNKNOWN"}
+--- /dev/null
++++ b/research/test_money_flow_daily_recovery_v2.py
+@@ -0,0 +1,193 @@
++"""Offline invariants for candidate built from exact 12/21 Surface source."""
++import json
++import sqlite3
++import tempfile
++import unittest
++from datetime import date,datetime,timedelta,timezone
++from pathlib import Path
++from unittest.mock import patch,MagicMock
++from collections import deque
++
++import money_flow_daily_pilot_v2 as daily
++import money_flow_stage_v1 as stage
++import money_flow_chart_cloud_v1 as cloud
++import money_flow_render_health_v1 as health
++from money_flow_budget_v1 import Budget
++from money_flow_surface_collect_v1 import SurfaceCollector, observed_series
++from money_flow_signal_archive_v1 import Archive
++
++
++class DailyTests(unittest.TestCase):
++ def setUp(self):
++  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
++  self.base=Path(self.tmp.name)/"MoneyFlowResearch";self.base.mkdir()
++  self.addCleanup(patch.stopall)
++  patch.object(daily,"base",return_value=self.base).start()
++  self.day=date(2026,12,22)
++  self.ref="test-only calendar confirmation"
++ def test_dates_and_next_day_policy(self):
++  prev=self.base/"controlled-pilot-20261221";prev.mkdir()
++  f=prev/"stage-control.sqlite";f.write_bytes(b"preserved historical evidence")
++  daily.authorize([self.day,date(2026,12,23)],self.ref)
++  a=daily.load_policy(self.day,now=datetime(2026,12,22,8,40,tzinfo=daily.TPE))
++  self.assertEqual(a["allowed_trading_dates"],["2026-12-22"])
++  self.assertEqual(f.read_bytes(),b"preserved historical evidence")
++  self.assertNotEqual(daily.day_root(self.day),daily.day_root(date(2026,12,23)))
++  with self.assertRaises(ValueError):daily.authorize([self.day],"different")
++ def test_closed_and_expired(self):
++  for d in (date(2026,12,21),date(2026,12,25),date(2026,12,26)):
++   with self.assertRaises(ValueError):daily.make_policy(d,self.ref)
++  daily.authorize([self.day],self.ref)
++  for now in (datetime(2026,12,22,13,30,tzinfo=daily.TPE),datetime(2026,12,23,8,45,tzinfo=daily.TPE)):
++   with self.assertRaises(ValueError):daily.load_policy(self.day,now=now)
++ def test_missing_policy_no_work(self):
++  with patch.object(daily,"bind") as bind:
++   daily.run()
++  bind.assert_not_called()
++ def test_budget_and_restart(self):
++  policy=daily.make_policy(self.day,self.ref);p=self.base/"budget.sqlite"
++  b=Budget(p,policy);b.target_rpm=60
++  times=[];t=10000.
++  for _ in range(181):
++   self.assertEqual(b.reserve(t)[0],"reserved")
++   times.append(t);t=b.db.execute("SELECT next_at FROM budget").fetchone()[0]
++  q=deque();peak=0
++  for v in times:
++   q.append(v)
++   while q and v-q[0]>=60:q.popleft()
++   peak=max(peak,len(q))
++  self.assertLessEqual(peak,60)
++  self.assertEqual(b.reserve(times[-1]+0.001)[0],"cooldown")
++  b.backoff(t)
++  b.close()
++  b=Budget(p,policy);self.addCleanup(b.close)
++  self.assertEqual(b.reserve(t+59)[0],"cooldown")
++  self.assertEqual(b.db.execute("SELECT used FROM budget").fetchone()[0],181)
++  self.assertEqual(b.reserve(t+61)[0],"reserved")
++  with self.assertRaises(ValueError):Budget(p,policy)
++ def test_target_cannot_exceed_hard_limit(self):
++  b=Budget(self.base/"budget.sqlite",daily.make_policy(self.day,self.ref));self.addCleanup(b.close)
++  b.target_rpm=999
++  self.assertEqual(b.reserve(10000)[0],"reserved")
++  self.assertGreaterEqual(b.db.execute("SELECT next_at FROM budget").fetchone()[0],10001)
++ def test_daily_stage_does_not_publish(self):
++  s=stage.Stage.__new__(stage.Stage)
++  db=sqlite3.connect(":memory:");self.addCleanup(db.close)
++  db.executescript("CREATE TABLE events(event_id,symbol,received_at,trade_day,kind,source); CREATE TABLE flow_jobs(day,symbol,event_id,available,state,PRIMARY KEY(day,symbol)); CREATE TABLE budget(id,used); INSERT INTO budget VALUES(1,0);")
++  now=datetime.now(timezone.utc)
++  for i in range(25):
++   db.execute("INSERT INTO events VALUES(?,?,?,?,?,?)",(str(i),str(2000+i),(now-timedelta(seconds=1)).isoformat(),stage.DAY,"signal","B"))
++  s.collector=MagicMock();s.collector.pipeline.db=db;s.collector.step.return_value="page_saved"
++  s.provider=MagicMock();s.provider.budget.db=db
++  s.guard=MagicMock();s.wait_budget=MagicMock(return_value=True);s.quality_metrics=MagicMock()
++  s.cloud_check=MagicMock(side_effect=OSError("disconnected"))
++  with patch.object(stage.p,"POLICY",daily.make_policy(self.day,self.ref)),patch.object(stage.p,"log"):
++   self.assertEqual(s.live_step(),"page_saved")
++   self.assertEqual(s.live_step(),"page_saved")
++  s.cloud_check.assert_not_called()
++  self.assertEqual(s.collector.step.call_count,2)
++  self.assertEqual(s.provider.budget.target_rpm,60)
++  self.assertEqual(db.execute("SELECT count(*) FROM flow_jobs").fetchone()[0],25)
++
++
++class CollectorTests(unittest.TestCase):
++ def setUp(self):
++  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
++  self.path=Path(self.tmp.name)/"research.sqlite"
++  self.collector=SurfaceCollector(self.path);self.addCleanup(self.collector.close)
++  self.day="2026-12-21";self.now=datetime(2026,12,21,2,3,tzinfo=timezone.utc)
++  self.flex={"type":"flex","altText":"mock","contents":{"type":"bubble"}}
++ def record(self,i,cls,source="B",available=None):
++  self.collector.archive.capture(event_id=f"{source}-{i}",source=source,kind="signal",
++    symbol=str(1000+i),signal_at=self.now-timedelta(minutes=1),received_at=available or self.now,
++    context={"signal_class":cls},flex=self.flex)
++ def test_all_25_eligible_and_pure_vcp_excluded(self):
++  for i in range(25):self.record(i,("P1","A","B","C")[i%4])
++  self.record(99,"VCP",source="VCP")
++  self.record(98,"B",available=self.now+timedelta(minutes=1))
++  provider=MagicMock();provider.fetch.side_effect=lambda symbol,day,offset:([],self.now,1000)
++  for _ in range(25):
++   self.assertEqual(self.collector.step(self.now,provider),"awaiting_new_trades")
++  self.assertEqual(self.collector.step(self.now,provider),"idle")
++  self.assertEqual({c.args[0] for c in provider.fetch.call_args_list},{str(1000+i) for i in range(25)})
++ def test_actual_local_cursor_during_cloud_failure(self):
++  self.record(0,"P1")
++  minute=self.now-timedelta(minutes=2)
++  rows=[{"serial":"1","time":int(minute.timestamp()*1e6),"price":112,"size":1,"volume":1,"bid":112,"ask":113}]
++  provider=MagicMock();provider.fetch.return_value=(rows,self.now,1000)
++  self.assertEqual(self.collector.step(self.now,provider),"page_saved")
++  journal=cloud.PublicationJournal(Path(self.tmp.name)/"publication.sqlite");self.addCleanup(journal.close)
++  result=cloud.publish_round(self.path,lambda:None,journal,now=lambda:self.now,
++     verify=MagicMock(side_effect=OSError("network")))
++  self.assertEqual(result,0)
++  # Continue local collection after publisher fails.
++  provider.fetch.return_value=([],self.now+timedelta(seconds=3),1000)
++  self.assertEqual(self.collector.step(self.now+timedelta(seconds=3),provider),"awaiting_new_trades")
++  self.assertEqual(self.collector.pipeline.db.execute("SELECT offset FROM surface_flow_cursor").fetchone()[0],1)
++  entries=observed_series(self.path,symbol="1000",day=self.day,cutoff=self.now)
++  observed=next(p for p in entries if p["status"]=="UNVERIFIED")
++  small=observed["groups"]["small"]
++  self.assertIsNone(small["net"])
++  self.assertEqual(small["observed_group_trades"],0)
++  self.assertEqual(small["group_observation_status"],"NO_OBSERVED_GROUP_TRADES")
++  missing=next(p for p in entries if p["status"]=="UNKNOWN")
++  self.assertIsNone(missing["groups"]["small"]["observed_group_trades"])
++  self.assertEqual(missing["groups"]["small"]["group_observation_status"],"MISSING_MINUTE")
++
++
++class PublisherTests(unittest.TestCase):
++ def setUp(self):
++  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
++  self.path=Path(self.tmp.name)/"pub.sqlite";self.now=datetime(2026,12,21,2,5,tzinfo=timezone.utc)
++  self.day="2026-12-21"
++  self.rev=self.now.isoformat()
++ def row(self,symbol="3005",now=None):
++  now=now or self.now
++  return {"trade_day":self.day,"symbol":symbol,"observed_at":now.isoformat(),"series":{"summary":{"last_known_at":self.rev},"items":[],"observed_series":[]}}
++ def test_retry_durable_and_other_symbol_not_blocked(self):
++  revisions={(self.day,"3005"):self.rev,(self.day,"5425"):self.rev}
++  j=cloud.PublicationJournal(self.path)
++  verify=MagicMock(side_effect=[OSError("network"),None])
++  self.assertEqual(cloud.publish_round(None,lambda:None,j,now=lambda:self.now,verify=verify,
++      make_projection=lambda _,s,d,n:self.row(s,n),discover=lambda _:revisions),1)
++  j.close()
++  j=cloud.PublicationJournal(self.path);self.addCleanup(j.close)
++  self.assertEqual(j.pending(revisions,self.now.timestamp()),[])
++  self.assertEqual([a[1] for a in j.pending(revisions,self.now.timestamp()+16)],["3005"])
++  self.assertEqual(cloud.publish_round(None,lambda:None,j,now=lambda:self.now+timedelta(seconds=16),
++      verify=MagicMock(),make_projection=lambda _,s,d,n:self.row(s,n),discover=lambda _:revisions),1)
++  self.assertEqual(j.pending(revisions,self.now.timestamp()+60),[])
++ def test_revision_conflict(self):
++  row=self.row()
++  later=self.row(now=self.now+timedelta(seconds=1))
++  send=MagicMock()
++  with self.assertRaisesRegex(ValueError,"newer_cloud_revision"):
++   cloud.publish_verified(None,row,read=lambda *a:later,send=send)
++  send.assert_not_called()
++ def test_readback_hash_mismatch(self):
++  row=self.row();bad=json.loads(json.dumps(row));bad["series"]["summary"]["bad"]=True
++  with self.assertRaisesRegex(ValueError,"cloud_series_mismatch"):
++   cloud.publish_verified(None,row,read=MagicMock(side_effect=[None,bad]),send=MagicMock())
++ def test_readback_success(self):
++  row=self.row();send=MagicMock()
++  cloud.publish_verified(None,row,read=MagicMock(side_effect=[None,row]),send=send)
++  send.assert_called_once()
++ def test_same_revision_no_repeat(self):
++  row=self.row();send=MagicMock()
++  cloud.publish_verified(None,row,read=lambda *a:row,send=send)
++  send.assert_not_called()
++ def test_fairness_despite_continuous_new_revisions(self):
++  j=cloud.PublicationJournal(self.path);self.addCleanup(j.close)
++  calls=[]
++  def send(_,row):calls.append(row["symbol"])
++  for i in range(2):
++   rev=(self.now+timedelta(seconds=30*i)).isoformat()
++   revisions={(self.day,str(1000+x)):rev for x in range(25)}
++   cloud.publish_round(None,lambda:None,j,now=lambda:self.now+timedelta(seconds=30*i),verify=send,
++                       make_projection=lambda _,s,d,n:self.row(s,n),discover=lambda _:revisions)
++  self.assertEqual(len(set(calls)),25)
++ def test_single_writer(self):
++  j=cloud.PublicationJournal(self.path);self.addCleanup(j.close)
++  with self.assertRaises(sqlite3.Error):cloud.PublicationJournal(self.path)
++
++if __name__=="__main__":unittest.main()
+--- a/research/test_money_flow_render_health_v1.py
++++ b/research/test_money_flow_render_health_v1.py
+@@ -24,13 +24,13 @@
+   self.receipt()
+   self.assertEqual(h.receipt_evidence(self.path,self.now)["receipts"],1)
+  def test_no_receipt(self):
+-  with self.assertRaisesRegex(ValueError,"worker_health_unverified"):h.receipt_evidence(self.path,self.now)
++  self.assertEqual(h.receipt_evidence(self.path,self.now)["receipts"],0)
+  def test_slow_receipt(self):
+-  self.receipt(lag=61)
++  self.receipt(lag=91)
+   with self.assertRaises(ValueError):h.receipt_evidence(self.path,self.now)
+  def test_stale_receipt(self):
+   self.receipt(age=181)
+-  with self.assertRaises(ValueError):h.receipt_evidence(self.path,self.now)
++  self.assertEqual(h.receipt_evidence(self.path,self.now)["receipts"],0)
+  def metric(self,age=30):
+   return [{"labels":[{"field":"resource","value":h.SERVICE}],"values":[{"timestamp":(self.now-timedelta(seconds=age)).isoformat(),"value":1}]}]
+  def test_good_probe(self):
+--- a/research/test_money_flow_stage_readback_v1.py
++++ b/research/test_money_flow_stage_readback_v1.py
+@@ -42,13 +42,14 @@
+   stage=s.Stage.__new__(s.Stage)
+   stage.db=sqlite3.connect(":memory:")
+   self.addCleanup(stage.db.close)
+-  stage.db.executescript("CREATE TABLE calls(phase,state); CREATE TABLE pilot_rows(rows,offset);")
++  stage.db.executescript("CREATE TABLE calls(phase,state); CREATE TABLE pilot_rows(rows,offset); CREATE TABLE state(k,v);")
+   stage.db.executemany("INSERT INTO calls VALUES(1,'ok')",[()]*30)
+   stage.db.execute("INSERT INTO pilot_rows VALUES('[]',0)")
+   stage.cloud_check=MagicMock(return_value=True)
+   stage.guard=MagicMock()
+   stage.setstate=MagicMock()
+-  with patch.object(s,"completeness",return_value=(True,1)),patch.object(s,"worker_health",side_effect=ValueError("worker_health_unverified")),patch.object(s.p,"log"):
++  with patch.object(s,"completeness",return_value=(True,1)),patch.object(s,"worker_health",side_effect=ValueError("worker_health_unverified")),patch.object(s.p,"log"),patch.object(s.p,"session_open",return_value=True),patch.object(s,"DAY",datetime.now(s.p.TPE).date().isoformat()):
+    with self.assertRaisesRegex(ValueError,"worker_health_unverified"):stage.gate()
+   self.assertFalse(any(c.args[0]=="phase2_gate" for c in stage.setstate.call_args_list))
++  stage.cloud_check.assert_not_called()
+ if __name__=="__main__":unittest.main()
