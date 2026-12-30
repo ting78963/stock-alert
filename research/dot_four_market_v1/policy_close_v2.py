@@ -59,10 +59,15 @@ class CloseMarket(FourMarket):
             try:
                 valid=bool(proof and proof.get("source_ref") and proof.get("symbol")==sym
                     and proof.get("action")==p["action"] and proof.get("limit_locked") is False
-                    and proof.get("halted") is False and proof.get("lot_type") in ("ODD","REGULAR")
-                    and type(proof.get("executable_shares")) is int and proof["executable_shares"]>0
+                    and proof.get("halted") is False and proof.get("lot_type") in ("ODD","REGULAR","PROXY_INTEGER")
+                    and (proof.get("lot_type")=="PROXY_INTEGER" or
+                         (type(proof.get("executable_shares")) is int and proof["executable_shares"]>0))
                     and p["decision_at"]<ts(proof["market_at"])<=ts(proof["available_at"])<=t)
-                if valid and p["action"]=="SELL":
+                if valid and proof["lot_type"]=="PROXY_INTEGER":
+                    from execution_evidence_v1 import execution_evidence, PROXY_MODEL
+                    valid=proof.get("proxy_model")==PROXY_MODEL
+                    if valid: execution_evidence(proof,ts(proof["available_at"]),t)
+                elif valid and p["action"]=="SELL":
                     lot=1 if proof["lot_type"]=="ODD" else 1000
                     valid=p["qty"]%lot==0 and p["qty"]<=proof["executable_shares"]
                 if valid:cents(proof["price"])

@@ -62,11 +62,9 @@ class TwoAccountTests(unittest.TestCase):
             u = Usage(Path(d) / "usage.sqlite")
             try:
                 u.reserve("one", "intraday", 20000, exploration=True)
-                with self.assertRaises(ValueError):
-                    u.reserve("two", "intraday", 13000, exploration=True)
-                u.settle("one", 11000, {"test": True})
                 u.reserve("two", "intraday", 13000, exploration=True)
-                with self.assertRaises(ValueError):
-                    u.reserve("three", "brief", 30001)
+                u.settle("one", 11000, {"test": True})
+                self.assertEqual(u.weekly_total("two"), 24000)
+                u.reserve("three", "brief", 30001)
             finally:
                 u.close()

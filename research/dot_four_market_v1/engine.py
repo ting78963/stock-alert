@@ -199,6 +199,9 @@ class FourMarket:
 
     def result(self, a, ident, t, symbol, action, qty, price, proof, status):
         detail = {"symbol":symbol, "model":"historical_proxy", "proof":proof, "cost_model":COST["version"]}
+        if proof and proof.get("proxy_model") == "REGULAR_PRICE_INTEGER_SHARES_V1":
+            detail["model"] = "regular_price_integer_shares_proxy"
+            detail["execution_label"] = "代理模擬成交"
         if status == "SIMULATED_FILL":
             state = self.state(a)
             amount = price * qty
@@ -293,10 +296,18 @@ class FourMarket:
             if not p["decision_at"] < market <= known <= t:
                 raise ValueError()
             price = cents(proof["price"])
-            lot = {"ODD":1, "REGULAR":1000}[proof["lot_type"]]
-            liquidity = proof["executable_shares"]
-            if type(liquidity) is not int or liquidity <= 0:
-                raise ValueError()
+            proxy = proof.get("lot_type") == "PROXY_INTEGER"
+            if proxy:
+                from execution_evidence_v1 import execution_evidence, PROXY_MODEL
+                if proof.get("proxy_model") != PROXY_MODEL:
+                    raise ValueError()
+                execution_evidence(proof, known, t)
+                lot, liquidity = 1, None
+            else:
+                lot = {"ODD":1, "REGULAR":1000}[proof["lot_type"]]
+                liquidity = proof["executable_shares"]
+                if type(liquidity) is not int or liquidity <= 0:
+                    raise ValueError()
             if p["action"] == "BUY":
                 state=self.state(a)
                 cap=p["budget"]
@@ -306,13 +317,13 @@ class FourMarket:
                     if not previous and len(state["positions"])>=5:
                         cap=0
                 qty = affordable(min(cap,state["cash_cents"]), price, lot)
-                if qty <= 0 or qty > liquidity:
+                if qty <= 0 or (liquidity is not None and qty > liquidity):
                     status = "REJECTED_LIQUIDITY"
                 else:
                     status = "SIMULATED_FILL"
             else:
                 qty = p["qty"]
-                if qty % lot or qty > liquidity:
+                if qty % lot or (liquidity is not None and qty > liquidity):
                     status = "REJECTED_LIQUIDITY"
                 else:
                     status = "SIMULATED_FILL"

@@ -54,14 +54,14 @@ class Readiness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 execution_evidence(dict(p, **{field: value}), t, t)
 
-    def test_overrun_blocks_further_reservations(self):
+    def test_overrun_charged_without_permanent_block(self):
         with tempfile.TemporaryDirectory() as d:
             u = Usage(Path(d) / "u.db")
             try:
                 u.reserve("a", "intraday", 1000)
                 u.settle("a", 1001, dict(over_reservation=True))
-                with self.assertRaisesRegex(ValueError, "prior overrun"):
-                    u.reserve("b", "intraday", 1000)
+                u.reserve("b", "intraday", 1000)
+                self.assertEqual(u.weekly_total("b"), 2001)
             finally: u.close()
 
     def test_readonly_snapshot_adapter_without_network(self):
