@@ -58,6 +58,7 @@ class Archive:
         out={"briefs":{},"bars":[],"index":[]}
         selected={}
         for kind,raw in self.db.execute("SELECT kind,payload FROM evidence ORDER BY rowid"):
+            if kind not in ("brief", "bar", "index"):continue
             r=json.loads(raw)
             if ts(r["available_at"])>cutoff:continue
             if kind=="brief":
