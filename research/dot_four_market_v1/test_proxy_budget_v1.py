@@ -1,12 +1,14 @@
 """Offline tests for the explicitly labelled integer-share price proxy."""
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 
 from ai_research_runner_v1 import Usage, buffered_reservation
 from engine import at, affordable, fee
 from execution_evidence_v1 import execution_evidence, PROXY_MODEL
 from policy_close_v2 import CloseMarket
+from surface_price_proxy_v1 import first_observed
 
 DAY = "2026-12-30"
 DECISION = at(DAY, "09:01:00")
@@ -24,6 +26,26 @@ def proof(action="BUY"):
 
 
 class ProxyBudgetTests(unittest.TestCase):
+    def test_surface_readonly_asof_and_missing_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "surface.sqlite"
+            db = sqlite3.connect(path)
+            db.execute("CREATE TABLE observations(symbol,day,serial,revision,traded,observed,price)")
+            db.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?)",
+                       ("2330", DAY, "1", 0, MARKET, KNOWN, "101.2"))
+            db.commit()
+            db.close()
+            args = dict(symbol="2330", day=DAY, signal_id="s", action="BUY",
+                        decision_at=DECISION, cutoff=KNOWN, source_ref="fixture")
+            self.assertIsNone(first_observed(path, **args, status=None))
+            status = dict(symbol="2330", day=DAY, source_ref="fixture", record_id="status",
+                regular_market=True, halted=False, limit_locked=False,
+                market_at=DECISION, available_at=DECISION)
+            result = first_observed(path, **args, status=status)
+            self.assertEqual(result["selection_basis"], "FIRST_LOCALLY_OBSERVED")
+            self.assertNotIn("sequence_complete", result)
+            self.assertIsNone(first_observed(path, **dict(args, cutoff=DECISION), status=status))
+
     def test_proxy_causality_and_status(self):
         p = execution_evidence(proof(), KNOWN, KNOWN)
         self.assertEqual(p["lot_type"], "PROXY_INTEGER")

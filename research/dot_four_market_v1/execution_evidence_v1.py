@@ -22,7 +22,8 @@ def execution_evidence(row, observed_at, now):
         market, known = ts(row["market_at"]), ts(row["available_at"])
         require(market <= known <= observed_at, "proxy source clock")
         if row["phase"] == "D0":
-            require(row.get("signal_id") and row.get("sequence_complete") is True
+            require(row.get("signal_id") and (row.get("sequence_complete") is True
+                    or row.get("selection_basis") == "FIRST_LOCALLY_OBSERVED")
                     and row.get("sequence_evidence_ref")
                     and at(row["day"], "09:00:00") <= market < at(row["day"], "13:30:00"),
                     "first proxy price sequence unknown")

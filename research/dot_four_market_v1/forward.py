@@ -116,6 +116,7 @@ def tick(path,surface,inputs,clock=None):
         base=Path(inputs)
         bars=read_json(base/"bars.json",[]);index=read_json(base/"index.json",[])
         briefs=read_json(base/"briefs.json",{});proofs=read_json(base/"proofs.json",[])
+        proxy_status=read_json(base/"proxy_status.json",{})
         # No historical reconstruction: only current-time decisions can be recorded.
         if t>=at(day,"08:59:00") and not seen("open:"+day):
             for a in ACCOUNTS:
@@ -158,6 +159,15 @@ def tick(path,surface,inputs,clock=None):
                         if expected and p["decision_at"]<market<=known<=t and q.get("sequence_complete") is True:
                             candidates.append((market,known,q))
                     except (KeyError,ValueError,TypeError):continue
+                if not candidates:
+                    from surface_price_proxy_v1 import first_observed
+                    status=proxy_status.get(sym)
+                    if status and (phase=="OPEN" or p.get("signal_id")):
+                        q=first_observed(surface, symbol=sym, day=day,
+                            signal_id=p.get("signal_id"), action=p["action"],
+                            decision_at=p["decision_at"], cutoff=t,
+                            source_ref="surface:observations", status=status, phase=phase)
+                        if q: candidates.append((q["market_at"],q["available_at"],q))
                 if candidates:
                     _,_,q=min(candidates,key=lambda x:x[:2])
                     old=dict(p);status=m.execute(a,sym,t,q)
