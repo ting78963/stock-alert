@@ -11,7 +11,7 @@ from pathlib import Path
 from engine import TZ, canon, digest
 from governance_v1 import require, utcnow
 
-CATEGORIES = ("brief", "intraday", "reflection", "history", "discussion", "reserve")
+CATEGORIES = ("brief", "intraday", "reflection", "history", "discussion", "reserve", "industry")
 WEEK_MAX = 450000
 WEEK_BASE = 340000
 ESSENTIAL = ("intraday", "reflection")
@@ -34,7 +34,7 @@ def quota_policy(snapshot, category, clock=utcnow):
         peak = max(w["used_percent"] for w in windows)
         if peak >= 95 or snapshot.get("ordinary_usage_allowed") is False:
             return "DEFER"
-        if peak >= 80 and category in ("history", "discussion", "reflection"):
+        if peak >= 80 and category in ("history", "discussion", "reflection", "industry"):
             return "DEFER"
         return "ALLOW"
     except (KeyError, TypeError, ValueError):
@@ -76,6 +76,9 @@ class Usage:
                     used[key][1] = n
             require(ident not in used, "duplicate reservation")
             require(sum(v[1] for v in used.values()) + tokens <= WEEK_MAX, "weekly ceiling")
+            if category == "industry":
+                require(sum(v[1] for v in used.values() if v[0] == "industry") + tokens <= WEEK_BASE // 5,
+                        "industry exploration allocation")
             if category not in ESSENTIAL:
                 require(sum(v[1] for v in used.values()) + tokens <= WEEK_BASE,
                         "defer nonessential research")
