@@ -49,6 +49,19 @@ def premarket_sox_loop():
     from twse_session_gate_v1 import is_scheduled_open
     state='/var/data/stock-alert/market_data/premarket_sox_sent.json'
     tz=ZoneInfo('Asia/Taipei')
+    observer=None
+    try:
+        from research.premarket_archive_v1 import BriefObserver, BriefStore
+        observer=BriefObserver(
+            lambda now: build_market_brief(now, clock=lambda: datetime.now(tz)),
+            send_premarket_flex,
+            BriefStore('/var/data/stock-alert/market_data/dot_premarket_evidence_v1.sqlite3'),
+            'stock-alert:research/premarket_market_brief_v1.py',
+            'premarket-0855-v1',
+            on_error=lambda kind: print(f'[PREMARKET ARCHIVE FAIL] {kind}',flush=True))
+    except Exception as exc:
+        # Archival is optional. The original sender remains available.
+        print(f'[PREMARKET ARCHIVE FAIL] {type(exc).__name__}',flush=True)
     prepared_day=None
     prepared_card=None
     open_day=None
@@ -70,14 +83,18 @@ def premarket_sox_loop():
                     prepared_card=None
                     open_day=is_scheduled_open(now.date())
                     if open_day:
-                        prepared_card=build_market_brief(datetime.now(tz), clock=lambda: datetime.now(tz))
+                        prepared_card=(observer.build(datetime.now(tz)) if observer else
+                            build_market_brief(datetime.now(tz), clock=lambda: datetime.now(tz)))
                     prepared_day=now.date()
                     if not open_day:
                         finished_day=now.date()
                 now=datetime.now(tz)
                 if open_day and prepared_card is not None and now.date()==prepared_day and now.hour==8 and 55<=now.minute<60:
-                    result=deliver_premarket_once(now,send_premarket_flex,state,
-                        card_builder=lambda _:prepared_card,session_gate=lambda day:day==prepared_day and open_day)
+                    try:
+                        result=deliver_premarket_once(now,observer.send if observer else send_premarket_flex,state,
+                            card_builder=lambda _:prepared_card,session_gate=lambda day:day==prepared_day and open_day)
+                    finally:
+                        if observer: observer.flush()
                     if result in ('sent','already_sent','market_closed'):
                         finished_day=now.date()
                     if result not in ('not_due','already_sent'):
