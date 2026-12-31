@@ -70,8 +70,14 @@ def _special_palette(node):
         if node.get("color") in colors:node["color"]=colors[node["color"]]
         if node.get("backgroundColor")=="#981B25":
             if any(is_recognition_banner_text(child) for child in node.get("contents",[])):
-                # Six-advantage card keeps its wine palette. A white bar cannot carry white copy.
-                node["backgroundColor"]="#981B25"
+                # Keep the recognition banner legible on the wine card.
+                node["backgroundColor"]="#FFFFFF"
+                for child in node["contents"]:
+                    if is_recognition_banner_text(child):
+                        child["color"]="#B91C1C"
+                        for span in child["contents"]:
+                            span["color"]="#B91C1C"
+                return
             else:
                 node["backgroundColor"]="#FFFFFF"
                 for child in node.get("contents",[]):
