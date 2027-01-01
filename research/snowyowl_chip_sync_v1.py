@@ -7,6 +7,7 @@ not enabled by this research module.
 """
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date, datetime
 import hashlib
 import json
@@ -184,7 +185,7 @@ def load_f10_symbols(db_path: str | Path) -> list[str]:
         raise ChipSyncError("f10_database_missing")
     uri = path.resolve().as_uri() + "?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True, timeout=3) as conn:
+        with closing(sqlite3.connect(uri, uri=True, timeout=3)) as conn:
             values = [str(row[0]).strip() for row in
                       conn.execute("SELECT symbol FROM member ORDER BY symbol")]
     except sqlite3.Error as exc:
@@ -269,7 +270,7 @@ def read_latest_for_day(db_path: str | Path, stock_id: str,
         return None
     uri = path.resolve().as_uri() + "?mode=ro"
     try:
-        with sqlite3.connect(uri, uri=True, timeout=2) as conn:
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
             row = conn.execute(
                 "SELECT trade_date, concentration_1d, concentration_3d, concentration_5d "
                 "FROM chip_concentration_latest WHERE stock_id=?",

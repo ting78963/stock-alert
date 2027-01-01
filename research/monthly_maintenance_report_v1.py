@@ -810,6 +810,7 @@ def _send_status_report(state: dict, path: Path, day: str, local: datetime,
 
 def _last_valid_date(db_path: str, module: str) -> str | None:
     import sqlite3
+    from contextlib import closing
     path = Path(db_path)
     if not path.is_file():
         return None
@@ -820,7 +821,7 @@ def _last_valid_date(db_path: str, module: str) -> str | None:
     )
     try:
         uri = path.resolve().as_uri() + "?mode=ro"
-        with sqlite3.connect(uri, uri=True, timeout=0.35) as conn:
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.35)) as conn:
             return conn.execute(
                 f"SELECT MAX({column}) FROM {table}{condition}"
             ).fetchone()[0]
@@ -943,6 +944,15 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
     if worker_globals is None:
         return "unconfigured"
     try:
+        # Keep the cheap schedule gate ahead of imports and F10 reads. This
+        # hook is called every minute by the existing Worker maintenance loop.
+        tick_now = now if now is not None else datetime.now(TPE)
+        if tick_now.tzinfo is None:
+            return "timezone_unknown"
+        local_now = tick_now.astimezone(TPE)
+        if (local_now.hour, local_now.minute) < (21, 0):
+            return "not_due"
+
         from research.latest_market_data_v1 import pull_latest_revenue_artifact_and_sync
         from research.snowyowl_chip_artifact_transport_v1 import pull_latest_chip_artifact_and_sync
         from research.snowyowl_chip_daily_v1 import send_flex
@@ -960,7 +970,7 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             target_count = len(load_f10_symbols(f10_path))
         except Exception:
             target_count = 0
-        date_value = (now or datetime.now(TPE)).astimezone(TPE).date().isoformat()
+        date_value = local_now.date().isoformat()
 
         def require_github_token():
             if not token:
@@ -994,7 +1004,7 @@ def enabled_worker_tick(now=None, *, worker_globals=None) -> str:
             )
 
         return daily_tick(
-            now or datetime.now(TPE),
+            tick_now,
             state_path=Path(worker_globals["STATE_ROOT"]) / "daily_maintenance_state" / "market_data_state.json",
             is_trading_day=worker_globals["is_scheduled_open"],
             chip_update=chip_update, revenue_update=revenue_update,
