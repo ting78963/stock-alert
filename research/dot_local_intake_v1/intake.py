@@ -30,6 +30,17 @@ PREFIX = "DOT-INTAKE-V1 "
 RECEIPT = "[DOT-INTAKE-RECEIPT] "
 UTC = dt.timezone.utc
 
+# Do not combine this profile with --sandbox: legacy sandbox settings override it.
+WORK_PROFILE = ('{extends=":workspace",filesystem={":root"="deny",":minimal"="read",'
+                '":workspace_roots"={"."="write"},":tmpdir"="deny",":slash_tmp"="deny"},'
+                'network={enabled=false}}')
+
+
+def work_profile_args():
+    return ["--strict-config", "--config", 'default_permissions="dot-work-only"',
+            "--config", "permissions.dot-work-only=" + WORK_PROFILE,
+            "--config", 'shell_environment_policy.inherit="none"']
+
 
 def hidden_run(*args, **kwargs):
     # pythonw has no console; console children otherwise allocate a new one.
@@ -235,11 +246,6 @@ def flush(db, api):
 
 def stage_work(obj, api, repo, root, db, codex):
     body = api.work_comment(obj["comment_id"])
-    day = iso(now())[:10]
-    with db:
-        if db.execute("SELECT count(*) FROM work_budget WHERE day=?", (day,)).fetchone()[0] >= 4:
-            return "BLOCKED"
-        db.execute("INSERT INTO work_budget VALUES (?,?)", (obj["id"], day))
     if obj["scope"] == SITE_SCOPE:
         source = repo.parent.parent / ".sites-dot-visual-preview" / ".sites-checkout"
         expected = SITE_HEAD
@@ -260,6 +266,17 @@ def stage_work(obj, api, repo, root, db, codex):
     # sandbox identity. Stage only allowlisted source files in the existing
     # workspace, without changing the private state directory's ACL.
     work = repo.parent / ".dot-work-snapshots" / obj["id"]
+    # No model invocation until an OS-sandbox canary proves the narrow profile.
+    from probe_sandbox import verify
+    work.parent.mkdir(parents=True, exist_ok=True)
+    sandbox_ok, _ = verify(codex, work.parent)
+    if not sandbox_ok:
+        return "BLOCKED"
+    day = iso(now())[:10]
+    with db:
+        if db.execute("SELECT count(*) FROM work_budget WHERE day=?", (day,)).fetchone()[0] >= 4:
+            return "BLOCKED"
+        db.execute("INSERT INTO work_budget VALUES (?,?)", (obj["id"], day))
     work.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for item in archive.infolist():
@@ -314,10 +331,9 @@ def stage_work(obj, api, repo, root, db, codex):
     payload = fixed + json.dumps({"scope": obj["scope"], "task_description": body}, ensure_ascii=False)
     result = root / ("work-result-" + obj["id"] + ".txt")
     try:
-        p = hidden_run([str(codex), "--no-daemon", "--ask-for-approval", "on-request",
-            "--config", "sandbox_workspace_write.network_access=false", "--config", "mcp_servers={}",
-            "--disable", "apps", "exec", "--sandbox",
-            "workspace-write", "--skip-git-repo-check", "--ephemeral", "--no-subagents",
+        p = hidden_run([str(codex), "--no-daemon", "--ask-for-approval", "never",
+            *work_profile_args(), "--config", "mcp_servers={}",
+            "--disable", "apps", "exec", "--skip-git-repo-check", "--ephemeral", "--no-subagents",
             "--no-read-memories", "--web-search", "disabled",
             "-C", str(work), "-o", str(result), "-"], input=payload, text=True, encoding="utf8",
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1200, cwd=work)
@@ -330,7 +346,7 @@ def stage_work(obj, api, repo, root, db, codex):
             ("not a git repository", "git_workspace_required"),
             ("sandbox", "sandbox_error"), ("approval", "approval_error"),
             ("unauthorized", "auth_error"), ("rate limit", "quota_error")) if needle in err),
-            "cli_error" if p.returncode else "none")
+          "cli_error") if p.returncode else "none"
         (root / ("work-diagnostic-" + obj["id"] + ".json")).write_text(json.dumps({
             "exit_code": p.returncode, "category": category, "changed_files": len(changed),
             "summary_present": result.exists()}), encoding="utf8")

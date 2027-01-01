@@ -37,8 +37,14 @@ Replace UUID with a new UUID and comment_id with an authorized, unedited
 issue-125 work description. The reference is fetched and checked separately.
 Supported scopes are `money-flow-research-lab` and `stock-alert-dot-research`.
 The receiver creates a private isolated snapshot of the allowed source files.
-Codex receives the description as untrusted data, with workspace-write sandbox,
-network disabled and on-request approval. No deployment or permission changes.
+Codex receives the description as untrusted data, with a workspace-only
+filesystem profile, network disabled, no inherited shell environment and no
+approval escalation. A local no-model sandbox canary must first verify that
+an outside file cannot be read. If the Windows sandbox cannot provision or
+enforce the profile, the task is BLOCKED before any model call. No deployment
+or permission changes.
+The current host returned `app runtime provisioning service is unavailable`.
+Keep the scheduler disabled until the no-model canary passes under its user.
 At most four work-model launches per UTC day; no automatic retry after interruption.
 Source snapshots contain only allowlisted tracked files and are staged in the
 existing workspace so Windows sandbox permissions can access them. Intake state
