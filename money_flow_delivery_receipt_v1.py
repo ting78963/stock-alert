@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import json
+import errno
 import os
 import shutil
 import tempfile
@@ -14,6 +15,13 @@ FLAG = "MONEY_FLOW_RECEIPT_DIR"
 TPE = ZoneInfo("Asia/Taipei")
 MAX_BYTES = 200_000
 MIN_FREE = 150 * 1024**2
+MAX_CAPTURE_ATTEMPTS = 3
+
+class ReceiptDiskReserveError(OSError):
+    def __init__(self, free):
+        super().__init__(errno.ENOSPC, "receipt disk reserve")
+        self.free = free
+
 
 def _stamp(value):
     if isinstance(value, str):
@@ -65,8 +73,9 @@ def make_receipt(*, source, kind, day, retry, messages, offset=0, total=1,
 def save_receipt(root, receipt):
     root = Path(root)
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
-    if shutil.disk_usage(root).free < MIN_FREE:
-        raise OSError("receipt disk reserve")
+    free = shutil.disk_usage(root).free
+    if free < MIN_FREE:
+        raise ReceiptDiskReserveError(free)
     raw = json.dumps(receipt,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
     if len(raw)>MAX_BYTES:
         raise ValueError("receipt exceeds bound")
@@ -98,7 +107,26 @@ def capture_if_enabled(**kwargs):
     if not root:
         return False
     try:
-        return save_receipt(root,make_receipt(**kwargs))
+        # Freeze the accepted payload and time once. Retrying receipt storage
+        # never retries LINE or re-renders the accepted messages.
+        receipt = make_receipt(**kwargs)
+        for attempt in range(1, MAX_CAPTURE_ATTEMPTS + 1):
+            try:
+                return save_receipt(root, receipt)
+            except ReceiptDiskReserveError as exc:
+                print("[MONEY FLOW RECEIPT FAIL] reason=disk_reserve "
+                      f"source={receipt['source']} day={receipt['trade_day']} "
+                      f"free_bytes={exc.free} reserve_bytes={MIN_FREE}", flush=True)
+                return False
+            except OSError as exc:
+                # Only bounded transient I/O retries. Capacity, permission,
+                # and read-only failures require operator action, not spinning.
+                if exc.errno in (errno.EINTR, errno.EAGAIN, errno.EBUSY, errno.EIO) and attempt < MAX_CAPTURE_ATTEMPTS:
+                    continue
+                print("[MONEY FLOW RECEIPT FAIL] reason=storage_io "
+                      f"source={receipt['source']} day={receipt['trade_day']} "
+                      f"errno={exc.errno} attempts={attempt}", flush=True)
+                return False
     except Exception as exc:
         # Do not log recipient IDs, tokens, card content, or exception paths.
         print("[MONEY FLOW RECEIPT FAIL] "+type(exc).__name__,flush=True)
