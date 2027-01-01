@@ -255,6 +255,22 @@ def flush(db, api):
     return not db.execute("SELECT 1 FROM outbox WHERE sent=0 LIMIT 1").fetchone()
 
 
+def validate_shared_login_draft(work):
+    """Reject incomplete shared-login drafts before reporting a completed draft."""
+    try:
+        dist = work / "dist"
+        html = (dist / "index.html").read_text(encoding="utf8")
+        auth = (dist / "site-auth.js").read_text(encoding="utf8")
+        cloud = (dist / "cloud.js").read_text(encoding="utf8")
+        dot = (dist / "dot-dashboard.js").read_text(encoding="utf8")
+    except (OSError, UnicodeError):
+        return False
+    return (all(s in html for s in ('id="cloudForm"', 'name="email"', 'name="password"'))
+            and all(s in auth for s in ("signInWithPassword", "persistSession", "autoRefreshToken"))
+            and "siteAuth.subscribe" in cloud and "siteAuth.subscribe" in dot
+            and "signInWithPassword" not in dot)
+
+
 def stage_work(obj, api, repo, root, db, codex):
     def phase(name):
         (root / ("work-phase-" + obj["id"] + ".json")).write_text(
@@ -380,6 +396,9 @@ def stage_work(obj, api, repo, root, db, codex):
         if p.returncode or not changed or not allowed or not result.exists():
             return "BLOCKED"
         if obj["scope"] == SITE_SCOPE:
+            if not validate_shared_login_draft(work):
+                phase("draft_contract_failed")
+                return "BLOCKED"
             for k in changed:
                 if k.endswith((".js", ".mjs")) and k in after:
                     check = hidden_run([node_runtime(root), "--check", str(work / k)], capture_output=True, timeout=30)

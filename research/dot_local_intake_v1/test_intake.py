@@ -72,5 +72,27 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(json.loads(stored), task)
 
 
+class SharedLoginDraftTests(unittest.TestCase):
+    def test_requires_one_shared_login(self):
+        from intake import validate_shared_login_draft
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dist = root / "dist"
+            dist.mkdir()
+            self.assertFalse(validate_shared_login_draft(root))
+            files = {
+                "index.html": 'id="cloudForm" name="email" name="password"',
+                "site-auth.js": "signInWithPassword persistSession autoRefreshToken",
+                "cloud.js": "siteAuth.subscribe",
+                "dot-dashboard.js": "siteAuth.subscribe",
+            }
+            for name, content in files.items():
+                (dist / name).write_text(content, encoding="utf8")
+            self.assertTrue(validate_shared_login_draft(root))
+            (dist / "dot-dashboard.js").write_text(
+                "siteAuth.subscribe signInWithPassword", encoding="utf8")
+            self.assertFalse(validate_shared_login_draft(root))
+
+
 if __name__ == "__main__":
     unittest.main()
