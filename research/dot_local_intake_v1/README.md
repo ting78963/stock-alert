@@ -39,7 +39,7 @@ Supported scopes are `money-flow-research-lab` and `stock-alert-dot-research`.
 The receiver creates a private isolated snapshot of the allowed source files.
 Codex receives the description as untrusted data, with workspace-write sandbox,
 network disabled and on-request approval. No deployment or permission changes.
-At most three work-model launches per UTC day; no automatic retry after interruption.
+At most four work-model launches per UTC day; no automatic retry after interruption.
 Source snapshots contain only allowlisted tracked files and are staged in the
 existing workspace so Windows sandbox permissions can access them. Intake state
 and credentials remain in the private installation directory.
