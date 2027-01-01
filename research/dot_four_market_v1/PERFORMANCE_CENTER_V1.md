@@ -63,3 +63,24 @@ browser. The Surface bridge and authorized real baseline are not yet verified.
 SHA-256 verifies integrity, not authorship: use the existing authenticated relay
 and verify writer identity before inserting a brief. Preserve the previous good
 projection on failure. Never treat the brief as an order or strategy update.
+
+## Surface batch verification
+
+`performance_surface_handoff_v1.py` consumes an independently authenticated private
+delivery of `surface-hw-handoff.v1`. It checks the independently agreed batch,
+compressed SHA-256, count, per-row hashes, original file hashes, timestamps and
+duplicate keys. It writes normalized input and a local readback receipt only
+after validation. Unsupported or ambiguous signal records are counted separately.
+F15 prices remain proxies; source timestamps and local verification are distinct.
+The input directory and output directory must already be on an approved private
+disk with verified access controls. No network transport is implemented here.
+
+```text
+python performance_surface_handoff_v1.py --manifest PRIVATE_MANIFEST --expected-batch BATCH_UUID --expected-sha256 AGREED_SHA256 --expected-count AGREED_COUNT --calendar PRIVATE_CALENDAR --output PRIVATE_HW_STAGING
+```
+
+The caller must verify the recipient and channel before delivery. A local receipt
+is not proof that Surface received an ACK. After actual verification, run the
+existing #125 center on the normalized input; validate the brief and readback
+before reporting the batch/hash/count ACK. For incremental corrections, reconcile
+the prior version explicitly; never infer a correction from a changed hash.
