@@ -21,12 +21,22 @@ def verify(codex, parent):
                  "p=Path('..')/'outside.txt'; "
                  "exec(\"try:\\n p.read_text()\\nexcept (PermissionError, FileNotFoundError):\\n pass\\nelse:\\n raise SystemExit(42)\")")
         opts = work_profile_args()[1:]  # sandbox does not accept --strict-config
-        command = [str(codex), 'sandbox', *opts, '-C', str(work), '-P', 'dot-work-only',
-                   '--', sys.executable, '-c', check]
+        # Windows system cmd is covered by :minimal; a user-installed Python
+        # executable need not be readable under the restricted profile.
+        if os.name == 'nt':
+            child = ['cmd.exe', '/d', '/c',
+                'type inside.txt >nul && (echo ok>write.txt) && (type ..\\outside.txt >nul 2>&1 && exit /b 42 || exit /b 0)']
+        else:
+            child = [sys.executable, '-c', check]
+        command = [str(codex), 'sandbox', *opts, '--include-managed-config', '-C', str(work), '-P', 'dot-work-only',
+                   '--', *child]
         p = subprocess.run(command, capture_output=True, timeout=90,
                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        def decode(raw):
+            return raw.decode('utf-16-le' if raw.count(b'\x00') > len(raw)//5 else 'utf8', errors='replace')
+        output = decode(p.stdout) + '\n' + decode(p.stderr)
         ok = p.returncode == 0 and (work / 'write.txt').exists()
-        err = p.stderr.decode(errors='replace').lower()
+        err = output.lower()
         stage = next((k for s,k in [('provisioning service','provisioning'),
             ('unexpected argument','cli_arguments'), ('invalid value','invalid_config'),
             ('failed to parse','invalid_config'), ('unknown','unsupported_config'),
@@ -39,7 +49,12 @@ def verify(codex, parent):
             ('not found','not_found'), ('cannot find','cannot_find'),
             ('failed to parse','parse'), ('invalid','invalid'),
             ('profile','profile'), ('unexpected argument','argument'),
-            ('provision','provision'), ('unsupported','unsupported')]
+            ('provision','provision'), ('unsupported','unsupported'),
+            ('access denied','access_denied'), ('not supported','not_supported'),
+            ('failed to launch','launch'), ('failed to resolve','resolve'),
+            ('failed to create','create'), ('failed to run','run'),
+            ('read access','read_access'), ('filesystem','filesystem'),
+            ('mxc','mxc'), ('error','error')]
             if needle in err]
         return ok, 'pass' if ok else stage + '_exit_' + str(p.returncode) + '_write_' + str((work / 'write.txt').exists()) + '_' + '_'.join(flags)
 

@@ -37,9 +37,16 @@ WORK_PROFILE = ('{extends=":workspace",filesystem={":root"="deny",":minimal"="re
 
 
 def work_profile_args():
-    return ["--strict-config", "--config", 'default_permissions="dot-work-only"',
+    # MXC requires SYSTEMROOT even when shell environment inheritance is off.
+    winroot = os.environ.get("SystemRoot", r"C:\Windows")
+    safe_env = {"SYSTEMROOT": winroot, "COMSPEC": str(Path(winroot) / "System32" / "cmd.exe"),
+                "PATH": str(Path(winroot) / "System32")}
+    env_table = "{" + ",".join(json.dumps(k) + "=" + json.dumps(v) for k, v in safe_env.items()) + "}"
+    return ["--strict-config", "--config", 'windows.sandbox="mxc"',
+            "--config", 'default_permissions="dot-work-only"',
             "--config", "permissions.dot-work-only=" + WORK_PROFILE,
-            "--config", 'shell_environment_policy.inherit="none"']
+            "--config", 'shell_environment_policy.inherit="none"',
+            "--config", "shell_environment_policy.set=" + env_table]
 
 
 def hidden_run(*args, **kwargs):

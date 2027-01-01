@@ -43,7 +43,9 @@ approval escalation. A local no-model sandbox canary must first verify that
 an outside file cannot be read. If the Windows sandbox cannot provision or
 enforce the profile, the task is BLOCKED before any model call. No deployment
 or permission changes.
-The current host returned `app runtime provisioning service is unavailable`.
+The work process explicitly selects the native Windows MXC sandbox. This
+does not change the machine-wide or user-wide sandbox settings. The previous
+elevated backend returned `app runtime provisioning service is unavailable`.
 Keep the scheduler disabled until the no-model canary passes under its user.
 At most four work-model launches per UTC day; no automatic retry after interruption.
 Source snapshots contain only allowlisted tracked files and are staged in the
