@@ -229,7 +229,7 @@ def stage_work(obj, api, repo, root, db, codex):
     body = api.work_comment(obj["comment_id"])
     day = iso(now())[:10]
     with db:
-        if db.execute("SELECT count(*) FROM work_budget WHERE day=?", (day,)).fetchone()[0] >= 2:
+        if db.execute("SELECT count(*) FROM work_budget WHERE day=?", (day,)).fetchone()[0] >= 3:
             return "BLOCKED"
         db.execute("INSERT INTO work_budget VALUES (?,?)", (obj["id"], day))
     if obj["scope"] == SITE_SCOPE:
@@ -248,7 +248,10 @@ def stage_work(obj, api, repo, root, db, codex):
     raw = git("archive", "--format=zip", "HEAD", "--", *paths)
     if len(raw) > 20_000_000:
         return "BLOCKED"
-    work = root / "work" / obj["id"]
+    # The private state directory is intentionally inaccessible to Windows'
+    # sandbox identity. Stage only allowlisted source files in the existing
+    # workspace, without changing the private state directory's ACL.
+    work = repo.parent / ".dot-work-snapshots" / obj["id"]
     work.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for item in archive.infolist():
@@ -297,10 +300,10 @@ def stage_work(obj, api, repo, root, db, codex):
         # Retain only a bounded classification, never CLI text or credentials.
         err = p.stderr.lower()
         category = next((label for needle, label in (
-            (b"not inside a trusted directory", "git_workspace_required"),
-            (b"not a git repository", "git_workspace_required"),
-            (b"sandbox", "sandbox_error"), (b"approval", "approval_error"),
-            (b"unauthorized", "auth_error"), (b"rate limit", "quota_error")) if needle in err),
+            ("not inside a trusted directory", "git_workspace_required"),
+            ("not a git repository", "git_workspace_required"),
+            ("sandbox", "sandbox_error"), ("approval", "approval_error"),
+            ("unauthorized", "auth_error"), ("rate limit", "quota_error")) if needle in err),
             "cli_error" if p.returncode else "none")
         (root / ("work-diagnostic-" + obj["id"] + ".json")).write_text(json.dumps({
             "exit_code": p.returncode, "category": category, "changed_files": len(changed),
