@@ -203,6 +203,8 @@ def build(doc, asof, cache=None):
                             kind=e['kind'], vcp_status=e.get('vcp_status'),
                             supersedes=e.get('supersedes'),
                             recognition_at=e['recognition_at'], available_at=e['available_at'],
+                            published_at=e.get('published_at'), received_at=e.get('received_at'),
+                            source_metadata=e.get('source_metadata'), price_basis=e.get('price_basis','UNKNOWN'),
                             source_ref=e['source_ref'], source_sha256=fingerprint,
                             recognition_price=e.get('recognition_price'), features=feature_view(e, asof),
                             outcomes=outcomes))

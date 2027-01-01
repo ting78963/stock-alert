@@ -9,7 +9,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from performance_center_v1 import SCHEMA, TZ, build, save_snapshot, brief, canonical, ResultCache
+from performance_center_v1 import SCHEMA, TZ, build, save_snapshot, brief, canonical, ResultCache, stamp
 import tempfile
 import os
 
@@ -46,6 +46,10 @@ def adapt(path, calendar, f15_root=None):
     captured = doc['captured_at']
     features = f15_features(f15_root, captured)
     events, unresolved = [], []
+    def original_time(v):
+        try:
+            return stamp(v).isoformat() if isinstance(v,str) else None
+        except (ValueError,TypeError): return None
     for r in doc['events']:
         try:
             day = r['day']; t = r['time']
@@ -60,6 +64,10 @@ def adapt(path, calendar, f15_root=None):
             events.append(dict(event_id=ident, version=r['sha256'], symbol=r['symbol'], kind=r['kind'],
                 vcp_status=r['status'] if r['kind']=='VCP' else None, recognition_at=recognition,
                 available_at=captured, recognition_price=r.get('price'),
+                published_at=original_time(r.get('published')), received_at=None,
+                source_metadata=dict(source=r['source'],dry_run=r.get('dry_run'),
+                    f15_proxy_price=r.get('f15_proxy_price'),f15_price_basis=r.get('f15_price_basis'),
+                    f15_built_at=r.get('f15_built_at'), f15_sha256=r.get('f15_sha256')),
                 price_basis='SOURCE_REPORTED_UNADJUSTED', source_ref=r['source']+':'+r['sha256'],
                 features=features.get((day,str(r['symbol']).zfill(4),r['kind'],t[:5]), {})))
         except (KeyError, ValueError, TypeError):
