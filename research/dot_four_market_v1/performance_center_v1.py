@@ -251,9 +251,43 @@ def summary(records):
 def brief(records, asof, snapshot_sha):
     """Aggregate-only handoff. Surface may read the verified result, not raw records."""
     body = dict(schema='performance.brief.v1', as_of=asof, snapshot_sha256=snapshot_sha,
-                summary=summary(records), interpretation='DESCRIPTIVE_PRICE_PATH_NOT_EXECUTION')
+                summary=summary(records), feature_coverage=feature_coverage(records),
+                interpretation='DESCRIPTIVE_PRICE_PATH_NOT_EXECUTION')
     raw = canonical(body)
     return dict(canonical_json=raw, sha256=hashlib.sha256(raw.encode('utf-8')).hexdigest())
+
+
+def feature_coverage(records):
+    """Coverage of latest revisions; no invented thresholds or missing-as-false."""
+    current={}
+    for r in records:
+        old=current.get(r['event_id'])
+        if old is None or stamp(r['available_at'])>stamp(old['available_at']):
+            current[r['event_id']]=r
+    out={}
+    for name in FEATURES:
+        groups={}
+        for r in current.values():
+            f=r['features'].get(name,{})
+            status=f.get('status','UNKNOWN')
+            # Numeric thresholds must come from a frozen source definition.
+            bucket=f.get('bucket') if status in ('KNOWN','RECONSTRUCTED') else None
+            key=status if bucket is None else status+':'+str(bucket)
+            g=groups.setdefault(key,[])
+            g.append(r)
+        out[name]={}
+        for key,rows in sorted(groups.items()):
+            horizons={}
+            for n in HORIZONS:
+                valid=[r['outcomes'][str(n)] for r in rows
+                       if r['outcomes'][str(n)]['status']=='COMPLETE_DAILY']
+                bases={v.get('price_basis','UNKNOWN') for v in valid}
+                comparable=len(bases)==1 and 'UNKNOWN' not in bases
+                horizons[str(n)]=dict(total=len(rows),complete=len(valid),
+                    mean_close_return_pct=mean(v['close_return_pct'] for v in valid) if comparable else None,
+                    median_mfe_pct=median(v['mfe_pct'] for v in valid) if comparable else None)
+            out[name][key]=horizons
+    return out
 
 
 FEATURES = ('recognition_gain_pct','ma3_slope','ma5_slope','ma10_slope','ma20_slope',

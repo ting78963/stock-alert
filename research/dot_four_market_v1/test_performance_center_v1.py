@@ -132,6 +132,15 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(pc.hashlib.sha256(b['canonical_json'].encode()).hexdigest(), b['sha256'])
         self.assertNotIn('event_id', b['canonical_json'])
 
+    def test_feature_buckets_separate_unknown_and_reconstruction(self):
+        doc, now = fixture()
+        e=doc['events'][0]
+        e['features']={'weekly_kd':dict(value='golden_cross',bucket='golden_cross',
+            source_ref='fixture',mode='RECONSTRUCTED',input_cutoff=e['recognition_at'],available_at=now)}
+        cov=pc.feature_coverage(pc.build(doc,now))
+        self.assertEqual(cov['weekly_kd']['RECONSTRUCTED:golden_cross']['7']['complete'],1)
+        self.assertEqual(cov['osc']['UNKNOWN']['7']['total'],1)
+
     def test_incremental_input_ledger_and_correction(self):
         doc, now = fixture()
         with tempfile.TemporaryDirectory() as tmp:
