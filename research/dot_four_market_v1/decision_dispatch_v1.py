@@ -98,7 +98,7 @@ def apply_once(market, context, proposal, signal, rows, brief, deadline_at, cloc
 
 
 def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
-                    usage_path, reserve_tokens, runner=run):
+                    usage_path, reserve_tokens, runner=run, history_provider=None):
     """One research tick, safe to call again after a scheduler restart.
 
     Installation is deliberately separate. The caller supplies only as-of
@@ -110,7 +110,13 @@ def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
         return "ALREADY_RECORDED"
     require(brief is not None, "brief unavailable")
     now = dispatch.clock()
-    current = snapshot(market, account, signal, rows, brief, now, "FORWARD")
+    history=None
+    history_id=None
+    if history_provider is not None:
+        from recognition_history_gate_v1 import record_context
+        history=history_provider(signal,signal["received_at"])
+        history_id=record_context(dispatch,account,signal,history)
+    current = snapshot(market, account, signal, rows, brief, now, "FORWARD", history)
     require(ts(now) < ts(deadline_at) <= at(signal["day"], "13:30:00"), "decision deadline")
     # Avoid a model call when the deterministic risk engine already rejects.
     old_pending = deepcopy(market.pending[account])
@@ -123,6 +129,9 @@ def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
         market.pending[account] = old_pending
     if not eligible:
         market.plan_entry(account, signal, now, rows, brief)
+        if history_id:
+            from recognition_history_gate_v1 import record_decision
+            record_decision(dispatch,history_id,"RISK_REJECTED","existing risk gate")
         return "RISK_REJECTED"
     key = digest(["FORWARD", account, signal["id"]])
     prior = dispatch.get(key, "START")
@@ -131,4 +140,9 @@ def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
         require(old["snapshot_sha256"] == current["snapshot_sha256"], "dispatch snapshot conflict")
         current = old
     proposal = dispatch.decide(current, deadline_at, usage_path, reserve_tokens, runner)
-    return apply_once(market, current, proposal, signal, rows, brief, deadline_at, dispatch.clock)
+    result=apply_once(market, current, proposal, signal, rows, brief, deadline_at, dispatch.clock)
+    if history_id:
+        from recognition_history_gate_v1 import record_decision
+        record_decision(dispatch,history_id,proposal["result"]["decision"],
+                        proposal["result"]["reason"],proposal.get("run_id"))
+    return result

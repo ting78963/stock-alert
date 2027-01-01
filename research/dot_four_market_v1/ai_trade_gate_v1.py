@@ -12,7 +12,7 @@ from engine import at, digest, ts
 from governance_v1 import require, utcnow
 
 
-def snapshot(market, account, signal, rows, brief, observed_at, timeline):
+def snapshot(market, account, signal, rows, brief, observed_at, timeline, recognition_history=None):
     require(account in ("A2", "B2") and timeline in ("FORWARD", "HISTORICAL"), "scope")
     observed_at = ts(observed_at)
     require(at(signal["day"], "09:00:00") <= ts(signal["received_at"]) <= observed_at
@@ -28,6 +28,10 @@ def snapshot(market, account, signal, rows, brief, observed_at, timeline):
     state = market.state(account)
     body = deepcopy(dict(signal=signal, bars=rows, brief=brief, state=state,
                          pending=market.pending[account], strategy=market.version(account)))
+    if recognition_history is not None:
+        from recognition_history_v1 import verify_history
+        verify_history(recognition_history,signal["symbol"],signal["received_at"])
+        body["recognition_history"]=deepcopy(recognition_history)
     return dict(account=account, timeline=timeline, event_id=signal["id"],
                 available_at=observed_at, task="TRADE_PROPOSAL",
                 snapshot_sha256=digest(body), snapshot=body,
@@ -50,7 +54,8 @@ def apply_entry(market, context, proposal, signal, rows, brief, decision_at):
     transaction or previously recorded decision is modified.
     """
     a = context["account"]
-    fresh = snapshot(market, a, signal, rows, brief, decision_at, context["timeline"])
+    fresh = snapshot(market, a, signal, rows, brief, decision_at, context["timeline"],
+                     context["snapshot"].get("recognition_history"))
     require(fresh["snapshot_sha256"] == context["snapshot_sha256"]
             and fresh["event_id"] == context["event_id"], "snapshot changed")
     result = validate_proposal(context, proposal, decision_at, ("BUY", "SKIP"))

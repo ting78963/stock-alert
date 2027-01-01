@@ -9,6 +9,7 @@ import forward
 from decision_dispatch_v1 import Dispatch
 from engine import at, digest
 from gated_tick_candidate_v1 import tick_gated
+from recognition_history_v1 import HistoryReader
 from test_four import fixture
 
 
@@ -33,7 +34,7 @@ class TickTests(unittest.TestCase):
               symbol TEXT,signal_at TEXT,published_at TEXT,received_at TEXT,context_json TEXT)""")
             c.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?)", (
                 "1", "B", "signal", day, "1000", at(day, "09:00:00"), at(day, "09:00:00"),
-                at(day, "09:00:01"), json.dumps(dict(recognition_price=101.2, recognition_gain_pct=1.2))))
+                at(day, "09:00:01"), json.dumps(dict(signal_class='B', recognition_price=101.2, recognition_gain_pct=1.2))))
             c.commit(); c.close()
             (inputs / "bars.json").write_text(json.dumps(bars), encoding="utf8")
             (inputs / "briefs.json").write_text(json.dumps(briefs), encoding="utf8")
@@ -52,8 +53,13 @@ class TickTests(unittest.TestCase):
                 dispatch = Dispatch(root / "dispatch.db", clock)
                 try:
                     tick_gated(ledger, surface, inputs, dispatch, deadline, "unused", 20000,
-                               model, clock())
+                               model, clock(), history_provider=HistoryReader(surface, root / 'empty', days))
                 finally: dispatch.close()
+            d = sqlite3.connect(root / "dispatch.db")
+            try:
+                self.assertEqual(d.execute("SELECT COUNT(*) FROM attempts WHERE stage='HISTORY'").fetchone()[0], 2)
+                self.assertEqual(d.execute("SELECT COUNT(*) FROM attempts WHERE stage='HISTORY_DECISION'").fetchone()[0], 2)
+            finally: d.close()
             self.assertEqual(calls.count("A2"), 1)
             self.assertLessEqual(calls.count("B2"), 1)
             c = sqlite3.connect(ledger)

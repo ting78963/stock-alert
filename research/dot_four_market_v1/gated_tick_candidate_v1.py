@@ -26,7 +26,7 @@ class EntryView:
 
 
 def tick_gated(ledger, surface, inputs, dispatch, deadline_for, usage_path,
-               reserve_tokens, runner, clock=None):
+               reserve_tokens, runner, clock=None, history_provider=None, outcome_provider=None):
     """One candidate scheduler tick; never enables a scheduled task."""
     base = two.ActiveMarket
 
@@ -37,7 +37,7 @@ def tick_gated(ledger, surface, inputs, dispatch, deadline_for, usage_path,
             view = EntryView(self, base)
             try:
                 result = scheduled_entry(view, dispatch, account, signal, rows, brief,
-                    deadline_for(account, signal, t), usage_path, reserve_tokens, runner)
+                    deadline_for(account, signal, t), usage_path, reserve_tokens, runner, history_provider)
                 return result is True
             except Exception as exc:
                 ident = account + ":" + signal["id"]
@@ -65,6 +65,12 @@ def tick_gated(ledger, surface, inputs, dispatch, deadline_for, usage_path,
     with _LOCK:
         two.ActiveMarket = GatedMarket
         try:
-            return two.tick(ledger, surface, inputs, clock)
+            result = two.tick(ledger, surface, inputs, clock)
         finally:
             two.ActiveMarket = base
+        if outcome_provider is not None:
+            if history_provider is None:
+                raise ValueError("history provider required")
+            from recognition_history_gate_v1 import sync_mature
+            sync_mature(dispatch, history_provider.calendar, dispatch.clock(), outcome_provider)
+        return result
