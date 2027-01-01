@@ -9,7 +9,11 @@ initialization, can request a fixed operation. A request is exactly one line:
 
 `DOT-INTAKE-V1 {"schema":"dot-intake.v1","target":"HW","id":"UUID","scope":"stock-alert-dot-research","operation":"SELF_TEST"}`
 
-Operations: SELF_TEST, REPO_STATUS, CODEX_SMOKE. The last runs a fixed
+Operations: SELF_TEST, REPO_STATUS, HISTORY_PROXY_VERIFY, HANDOFF_VERIFY,
+CODEX_SMOKE. The two VERIFY operations run the pinned repository's offline
+historical proxy and handoff contract test suites respectively. They require a
+nonempty passing suite and do not call external market, AI or LINE services.
+CODEX_SMOKE runs a fixed
 read-only Codex prompt at most once per UTC day. No arbitrary prompts, commands,
 paths, approval bypass, or network tools are accepted from comments. GitHub
 account identity authenticates the account, not a particular human author.
@@ -20,3 +24,5 @@ An empty DISABLED file in the private installation directory pauses polling.
 The task can also be disabled through Windows Task Scheduler. Unsent receipts
 that exhaust retries require local review; the receiver stops further work.
 The installation pins the worktree HEAD; changes require a reviewed reinstall.
+Console child processes use Windows CREATE_NO_WINDOW. The task runs under
+the existing interactive limited user and remains independently disableable.

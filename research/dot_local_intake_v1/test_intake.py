@@ -2,8 +2,9 @@ import json
 import tempfile
 import unittest
 import uuid
+from unittest.mock import patch
 from pathlib import Path
-from intake import AUTHOR, PREFIX, database, ingest, parse, flush
+from intake import AUTHOR, PREFIX, database, ingest, parse, flush, hidden_run
 
 
 class IntakeTests(unittest.TestCase):
@@ -48,6 +49,16 @@ class IntakeTests(unittest.TestCase):
 
     def test_old_comment_rejected(self):
         self.assertIsNone(parse(self.comment(), "2027-01-03T00:00:00Z"))
+
+    def test_named_research_operations(self):
+        for op in ("HISTORY_PROXY_VERIFY", "HANDOFF_VERIFY"):
+            body = PREFIX + json.dumps(dict(self.task, operation=op))
+            self.assertEqual(parse(self.comment(body=body), self.armed)["operation"], op)
+
+    def test_windows_children_have_no_console(self):
+        with patch("intake.os.name", "nt"), patch("intake.subprocess.run") as run:
+            hidden_run(["git", "--version"])
+            self.assertTrue(run.call_args.kwargs["creationflags"] & 0x08000000)
 
 
 if __name__ == "__main__":

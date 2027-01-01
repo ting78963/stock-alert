@@ -16,10 +16,17 @@ import uuid
 API = "https://api.github.com"
 ISSUE = "/repos/ting78963/stock-alert/issues/125/comments"
 AUTHOR = 285374013
-OPS = ("SELF_TEST", "REPO_STATUS", "CODEX_SMOKE")
+OPS = ("SELF_TEST", "REPO_STATUS", "CODEX_SMOKE", "HISTORY_PROXY_VERIFY", "HANDOFF_VERIFY")
 PREFIX = "DOT-INTAKE-V1 "
 RECEIPT = "[DOT-INTAKE-RECEIPT] "
 UTC = dt.timezone.utc
+
+
+def hidden_run(*args, **kwargs):
+    # pythonw has no console; console children otherwise allocate a new one.
+    if os.name == "nt":
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
+    return subprocess.run(*args, **kwargs)
 
 
 def now():
@@ -57,7 +64,7 @@ def parse(comment, armed):
 
 def credential():
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
-    r = subprocess.run(["git", "credential", "fill"],
+    r = hidden_run(["git", "credential", "fill"],
         input="protocol=https\nhost=github.com\n\n", text=True, capture_output=True,
         env=env, timeout=20)
     fields = dict(x.split("=", 1) for x in r.stdout.splitlines() if "=" in x)
@@ -195,9 +202,23 @@ def run_operation(op, repo, root, db, codex):
     if op == "SELF_TEST":
         return "DONE"
     if op == "REPO_STATUS":
-        p = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+        p = hidden_run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
                            capture_output=True, text=True, timeout=15)
         return "DONE" if p.returncode == 0 and Path(p.stdout.strip()).resolve() == repo.resolve() else "BLOCKED"
+    if op in ("HISTORY_PROXY_VERIFY", "HANDOFF_VERIFY"):
+        # Fixed offline suites only. No task-provided paths, commands or prompts.
+        suites = {
+            "HISTORY_PROXY_VERIFY": ("research/dot_daily_proxy_20261225", "test_daily_proxy.py"),
+            "HANDOFF_VERIFY": ("research", "test_money_flow_handoff_v1.py"),
+        }
+        directory, pattern = suites[op]
+        p = hidden_run([sys.executable, "-B", "-m", "unittest", "discover", "-s",
+                        str(repo / directory), "-p", pattern], cwd=repo,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, timeout=120)
+        # unittest reports zero tests as success; require a nonempty executed suite.
+        import re
+        return "DONE" if p.returncode == 0 and re.search(rb"Ran [1-9][0-9]* tests? in", p.stderr) else "BLOCKED"
     if op != "CODEX_SMOKE":
         return "BLOCKED"
     # Model calls are bounded, fixed-prompt, and read-only. No user-provided text.
@@ -212,7 +233,7 @@ def run_operation(op, repo, root, db, codex):
             "--sandbox", "read-only", "--ephemeral", "--no-subagents", "--web-search", "disabled",
             "-C", str(repo), "-o", str(result),
             "Return exactly DOT_INTAKE_CLI_OK. Do not use tools or read files."]
-        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        p = hidden_run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=150, cwd=repo)
         return "DONE" if p.returncode == 0 and result.exists() and result.read_text(encoding="utf8").strip() == "DOT_INTAKE_CLI_OK" else "BLOCKED"
     finally:
@@ -221,7 +242,7 @@ def run_operation(op, repo, root, db, codex):
 
 def verify_repo(repo, head):
     def git(*args):
-        p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+        p = hidden_run(["git", "-C", str(repo), *args], capture_output=True,
                            text=True, timeout=15, check=True)
         return p.stdout.strip()
     if (Path(git("rev-parse", "--show-toplevel")).resolve() != repo.resolve()
