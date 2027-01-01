@@ -26,3 +26,21 @@ that exhaust retries require local review; the receiver stops further work.
 The installation pins the worktree HEAD; changes require a reviewed reinstall.
 Console child processes use Windows CREATE_NO_WINDOW. The task runs under
 the existing interactive limited user and remains independently disableable.
+
+## Scoped work
+
+Post one unedited comment on issue 125 from the authorized account:
+
+`DOT-INTAKE-V1 {"schema":"dot-intake.v1","target":"HW","id":"UUID","scope":"money-flow-research-lab","operation":"WORK_TASK","comment_id":8284405472}`
+
+Replace UUID with a new UUID and comment_id with an authorized, unedited
+issue-125 work description. The reference is fetched and checked separately.
+Supported scopes are `money-flow-research-lab` and `stock-alert-dot-research`.
+The receiver creates a private isolated snapshot of the allowed source files.
+Codex receives the description as untrusted data, with workspace-write sandbox,
+network disabled and on-request approval. No deployment or permission changes.
+At most two work-model launches per UTC day; no automatic retry after interruption.
+DONE means an isolated draft passed basic file-scope and syntax checks. It does
+not mean production acceptance or deployment. Review the private draft and run
+appropriate functional tests before publication. Site source is pinned to the
+verified v54 commit; a new source version requires a reviewed configuration update.

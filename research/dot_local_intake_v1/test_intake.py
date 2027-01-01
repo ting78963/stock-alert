@@ -4,7 +4,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 from pathlib import Path
-from intake import AUTHOR, PREFIX, database, ingest, parse, flush, hidden_run
+from intake import AUTHOR, PREFIX, SITE_SCOPE, database, ingest, parse, flush, hidden_run
 
 
 class IntakeTests(unittest.TestCase):
@@ -59,6 +59,17 @@ class IntakeTests(unittest.TestCase):
         with patch("intake.os.name", "nt"), patch("intake.subprocess.run") as run:
             hidden_run(["git", "--version"])
             self.assertTrue(run.call_args.kwargs["creationflags"] & 0x08000000)
+
+    def test_work_requires_scoped_immutable_reference(self):
+        task = dict(self.task, operation="WORK_TASK", scope=SITE_SCOPE, comment_id=8284405472)
+        comment = self.comment(body=PREFIX+json.dumps(task))
+        self.assertEqual(parse(comment, self.armed), task)
+        for bad in (dict(task, comment_id="8284405472"), dict(task, scope="shell"),
+                    dict(task, prompt="arbitrary"), dict(task, comment_id=-1)):
+            self.assertIsNone(parse(self.comment(body=PREFIX+json.dumps(bad)), self.armed))
+        ingest(self.db, [comment])
+        stored = self.db.execute("select payload from tasks").fetchone()[0]
+        self.assertEqual(json.loads(stored), task)
 
 
 if __name__ == "__main__":
