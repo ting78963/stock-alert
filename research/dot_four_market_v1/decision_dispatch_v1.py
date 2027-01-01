@@ -98,7 +98,7 @@ def apply_once(market, context, proposal, signal, rows, brief, deadline_at, cloc
 
 
 def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
-                    usage_path, reserve_tokens, runner=run, history_provider=None):
+                    usage_path, reserve_tokens, runner=run, history_provider=None, industry_provider=None):
     """One research tick, safe to call again after a scheduler restart.
 
     Installation is deliberately separate. The caller supplies only as-of
@@ -116,7 +116,8 @@ def scheduled_entry(market, dispatch, account, signal, rows, brief, deadline_at,
         from recognition_history_gate_v1 import record_context
         history=history_provider(signal,signal["received_at"])
         history_id=record_context(dispatch,account,signal,history)
-    current = snapshot(market, account, signal, rows, brief, now, "FORWARD", history)
+    industry=industry_provider(signal,signal["received_at"]) if industry_provider else None
+    current = snapshot(market, account, signal, rows, brief, now, "FORWARD", history, industry)
     require(ts(now) < ts(deadline_at) <= at(signal["day"], "13:30:00"), "decision deadline")
     # Avoid a model call when the deterministic risk engine already rejects.
     old_pending = deepcopy(market.pending[account])

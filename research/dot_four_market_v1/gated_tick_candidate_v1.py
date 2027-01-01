@@ -26,18 +26,23 @@ class EntryView:
 
 
 def tick_gated(ledger, surface, inputs, dispatch, deadline_for, usage_path,
-               reserve_tokens, runner, clock=None, history_provider=None, outcome_provider=None):
+               reserve_tokens, runner, clock=None, history_provider=None, outcome_provider=None, industry_provider=None):
     """One candidate scheduler tick; never enables a scheduled task."""
     base = two.ActiveMarket
 
     class GatedMarket(base):
         def plan_entry(self, account, signal, t, rows, brief=None):
             if brief is None:
+                if history_provider is not None:
+                    from recognition_history_gate_v1 import record_context, record_decision
+                    history=history_provider(signal,signal["received_at"])
+                    ident=record_context(dispatch,account,signal,history)
+                    record_decision(dispatch,ident,"NO_BRIEF","existing brief gate")
                 return base.plan_entry(self, account, signal, t, rows, None)
             view = EntryView(self, base)
             try:
                 result = scheduled_entry(view, dispatch, account, signal, rows, brief,
-                    deadline_for(account, signal, t), usage_path, reserve_tokens, runner, history_provider)
+                    deadline_for(account, signal, t), usage_path, reserve_tokens, runner, history_provider, industry_provider)
                 return result is True
             except Exception as exc:
                 ident = account + ":" + signal["id"]
