@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import date, timedelta
 from engine import at, digest
 from recognition_history_v1 import build_history, verify_history, HistoryReader, market_time
-from recognition_history_gate_v1 import record_context, record_decision, record_mature, key
+from recognition_history_gate_v1 import record_context, record_decision, record_mature, sync_mature, key
 from decision_dispatch_v1 import Dispatch
 from ai_trade_gate_v1 import snapshot, apply_entry
 from test_ai_trade_gate_v1 import Market
@@ -60,6 +60,44 @@ class HistoryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 snapshot(m,"A2",signal,[],None,self.cut,"FORWARD",dict(h,symbol="9999"))
         finally:m.db.close()
+    def test_mature_identity_availability_and_replay(self):
+        cut=at(self.days[0],"10:00:00")
+        h=build_history("1234",cut,self.days,[],[])
+        signal=dict(id="signal:fixture",symbol="1234",received_at=cut)
+        day=self.days[3]
+        now=at(day,"13:30:00")
+        evidence=dict(signal_id=signal["id"],symbol="1234",horizon=3,day=day,
+                      source_ref="fixture",version="fixture-v1",sha256=digest(["fixture"]),available_at=now)
+        with tempfile.TemporaryDirectory() as d:
+            dispatch=Dispatch(Path(d)/"dispatch.db",lambda:now)
+            try:
+                ident=record_context(dispatch,"A2",signal,h)
+                calls=[]
+                def provider(sid,sym,n,target,when):
+                    calls.append((sid,sym,n,target,when))
+                    return evidence
+                sync_mature(dispatch,self.days,at(day,"13:29:59"),provider)
+                self.assertEqual(calls,[])
+                sync_mature(dispatch,self.days,now,lambda *args:None)
+                self.assertIsNone(dispatch.get(ident,"HISTORY_D3"))
+                for bad in (dict(evidence,horizon=7),dict(evidence,version=None),
+                            dict(evidence,available_at=at(day,"13:30:01"))):
+                    with self.assertRaises(ValueError):
+                        record_mature(dispatch,"A2",signal["id"],3,self.days,bad,now)
+                    with self.assertRaises(ValueError):
+                        sync_mature(dispatch,self.days,now,lambda *args:bad)
+                    self.assertIsNone(dispatch.get(ident,"HISTORY_D3"))
+                sync_mature(dispatch,self.days,now,provider)
+                sync_mature(dispatch,self.days,now,provider)
+                self.assertEqual(calls,[(signal["id"],"1234",3,day,now)])
+                self.assertEqual(dispatch.get(ident,"HISTORY_D3"),evidence)
+                record_mature(dispatch,"A2",signal["id"],3,self.days,evidence,now)
+                with self.assertRaises(ValueError):
+                    record_mature(dispatch,"A2",signal["id"],3,self.days,dict(evidence,version="fixture-v2"),now)
+                self.assertEqual(dispatch.get(ident,"HISTORY_D3"),evidence)
+                self.assertIsNone(dispatch.get(ident,"HISTORY_D7"))
+                self.assertIsNone(dispatch.get(ident,"HISTORY_D15"))
+            finally:dispatch.close()
     def test_reader_and_maturity_append_only(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);db=sqlite3.connect(p/"surface.db")

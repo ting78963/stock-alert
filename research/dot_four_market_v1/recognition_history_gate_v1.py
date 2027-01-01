@@ -32,7 +32,8 @@ def record_mature(dispatch, account, signal_id, horizon, sessions, evidence, now
     import json
     history=dispatch.get(ident,"HISTORY")
     require(sessions[0]==__import__("datetime").datetime.fromisoformat(history["history"]["asof"]).astimezone(__import__("engine").TZ).date().isoformat(), "signal session mismatch")
-    require(evidence.get("signal_id")==signal_id and evidence.get("symbol")==history["history"]["symbol"], "outcome identity")
+    require(evidence.get("signal_id")==signal_id and evidence.get("symbol")==history["history"]["symbol"]
+            and evidence.get("horizon")==horizon and evidence.get("version"), "outcome identity")
     require(ts(now)>=at(day,"13:30:00") and evidence.get("day")==day
             and evidence.get("source_ref") and evidence.get("sha256")
             and evidence.get("available_at") and at(day,"13:30:00")<=ts(evidence["available_at"])<=ts(now),
@@ -55,6 +56,7 @@ def sync_mature(dispatch, calendar, now, provider):
             evidence=provider(h["signal_id"],h["history"]["symbol"],n,sessions[n],now)
             if evidence is None:continue
             require(evidence.get("signal_id")==h["signal_id"] and evidence.get("symbol")==h["history"]["symbol"]
+                    and evidence.get("horizon")==n and evidence.get("version")
                     and evidence.get("day")==sessions[n] and evidence.get("source_ref")
                     and evidence.get("sha256") and evidence.get("available_at")
                     and at(sessions[n],"13:30:00")<=ts(evidence["available_at"])<=ts(now),
