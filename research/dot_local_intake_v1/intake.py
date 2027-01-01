@@ -16,6 +16,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
+# Keep the pinned intake checkout clean when importing local helpers.
+sys.dont_write_bytecode = True
+
 API = "https://api.github.com"
 ISSUE = "/repos/ting78963/stock-alert/issues/125/comments"
 AUTHOR = 285374013
