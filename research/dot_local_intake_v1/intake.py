@@ -200,6 +200,7 @@ def database(root, initialize=False):
         sent INTEGER DEFAULT 0,UNIQUE(task,source,status));
       CREATE TABLE IF NOT EXISTS model_budget(day TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS work_budget(id TEXT PRIMARY KEY, day TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS work_once_allowance(id TEXT PRIMARY KEY);
     """)
     if "payload" not in {r[1] for r in db.execute("PRAGMA table_info(tasks)")}:
         db.execute("ALTER TABLE tasks ADD COLUMN payload TEXT")
@@ -255,7 +256,12 @@ def flush(db, api):
 
 
 def stage_work(obj, api, repo, root, db, codex):
+    def phase(name):
+        (root / ("work-phase-" + obj["id"] + ".json")).write_text(
+            json.dumps({"phase": name}), encoding="utf8")
+    phase("source_authorization")
     body = api.work_comment(obj["comment_id"])
+    phase("source_revision")
     if obj["scope"] == SITE_SCOPE:
         source = repo.parent.parent / ".sites-dot-visual-preview" / ".sites-checkout"
         expected = SITE_HEAD
@@ -269,6 +275,7 @@ def stage_work(obj, api, repo, root, db, codex):
     head = git("rev-parse", "HEAD").decode().strip()
     if (expected and head != expected) or git("status", "--porcelain").strip():
         return "BLOCKED"
+    phase("source_archive")
     raw = git("archive", "--format=zip", "HEAD", "--", *paths)
     if len(raw) > 20_000_000:
         return "BLOCKED"
@@ -278,14 +285,19 @@ def stage_work(obj, api, repo, root, db, codex):
     work = repo.parent / ".dot-work-snapshots" / obj["id"]
     # No model invocation until an OS-sandbox canary proves the narrow profile.
     from probe_sandbox import verify
+    phase("sandbox_canary")
     work.parent.mkdir(parents=True, exist_ok=True)
-    sandbox_ok, _ = verify(codex, work.parent)
+    sandbox_ok, sandbox_stage = verify(codex, work.parent)
     if not sandbox_ok:
+        phase("sandbox_canary_failed_" + sandbox_stage)
         return "BLOCKED"
+    phase("model_budget")
     day = iso(now())[:10]
     with db:
         if db.execute("SELECT count(*) FROM work_budget WHERE day=?", (day,)).fetchone()[0] >= 4:
-            return "BLOCKED"
+            if not db.execute("SELECT 1 FROM work_once_allowance WHERE id=?", (obj["id"],)).fetchone():
+                return "BLOCKED"
+            db.execute("DELETE FROM work_once_allowance WHERE id=?", (obj["id"],))
         db.execute("INSERT INTO work_budget VALUES (?,?)", (obj["id"], day))
     work.mkdir(parents=True, exist_ok=False)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -341,12 +353,14 @@ def stage_work(obj, api, repo, root, db, codex):
     payload = fixed + json.dumps({"scope": obj["scope"], "task_description": body}, ensure_ascii=False)
     result = root / ("work-result-" + obj["id"] + ".txt")
     try:
+        phase("codex_execution")
         p = hidden_run([str(codex), "--no-daemon", "--ask-for-approval", "never",
             *work_profile_args(), "--config", "mcp_servers={}",
             "--disable", "apps", "exec", "--skip-git-repo-check", "--ephemeral", "--no-subagents",
             "--no-read-memories", "--web-search", "disabled",
             "-C", str(work), "-o", str(result), "-"], input=payload, text=True, encoding="utf8",
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1200, cwd=work)
+        phase("draft_validation")
         after = hashes()
         changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
         # Retain only a bounded classification, never CLI text or credentials.
@@ -371,6 +385,7 @@ def stage_work(obj, api, repo, root, db, codex):
                     check = hidden_run([node_runtime(root), "--check", str(work / k)], capture_output=True, timeout=30)
                     if check.returncode:
                         return "BLOCKED"
+        phase("draft_complete")
         return "DONE"  # isolated draft only; review and publication are separate
     finally:
         # The draft and model summary stay in the private local intake directory.
@@ -533,9 +548,24 @@ def main():
     p.add_argument("--head", required=True)
     p.add_argument("--init", action="store_true")
     p.add_argument("--recover-draft")
+    p.add_argument("--retry-unstarted")
+    p.add_argument("--allow-one-budget-exception", action="store_true")
     a = p.parse_args()
     try:
-        if a.recover_draft:
+        if a.retry_unstarted:
+            db = database(a.state)
+            try:
+                with db:
+                    row = db.execute("SELECT op,state FROM tasks WHERE id=?", (a.retry_unstarted,)).fetchone()
+                    spent = db.execute("SELECT 1 FROM work_budget WHERE id=?", (a.retry_unstarted,)).fetchone()
+                    if not row or row["op"] != "WORK_TASK" or row["state"] != "BLOCKED" or spent:
+                        raise RuntimeError("retry_not_unstarted")
+                    if a.allow_one_budget_exception:
+                        db.execute("INSERT INTO work_once_allowance VALUES (?)", (a.retry_unstarted,))
+                    db.execute("UPDATE tasks SET state='QUEUED' WHERE id=?", (a.retry_unstarted,))
+            finally:
+                db.close()
+        elif a.recover_draft:
             recover_site_draft(a.state, a.repo, a.head, a.recover_draft)
         elif a.init:
             verify_repo(a.repo, a.head)
