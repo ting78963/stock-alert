@@ -286,12 +286,25 @@ def stage_work(obj, api, repo, root, db, codex):
     result = root / ("work-result-" + obj["id"] + ".txt")
     try:
         p = hidden_run([str(codex), "--no-daemon", "--ask-for-approval", "on-request",
-            "--config", "sandbox_workspace_write.network_access=false", "exec", "--sandbox",
-            "workspace-write", "--ephemeral", "--no-subagents", "--web-search", "disabled",
+            "--config", "sandbox_workspace_write.network_access=false", "--config", "mcp_servers={}",
+            "--disable", "apps", "exec", "--sandbox",
+            "workspace-write", "--skip-git-repo-check", "--ephemeral", "--no-subagents",
+            "--no-read-memories", "--web-search", "disabled",
             "-C", str(work), "-o", str(result), "-"], input=payload, text=True, encoding="utf8",
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1200, cwd=work)
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=1200, cwd=work)
         after = hashes()
         changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        # Retain only a bounded classification, never CLI text or credentials.
+        err = p.stderr.lower()
+        category = next((label for needle, label in (
+            (b"not inside a trusted directory", "git_workspace_required"),
+            (b"not a git repository", "git_workspace_required"),
+            (b"sandbox", "sandbox_error"), (b"approval", "approval_error"),
+            (b"unauthorized", "auth_error"), (b"rate limit", "quota_error")) if needle in err),
+            "cli_error" if p.returncode else "none")
+        (root / ("work-diagnostic-" + obj["id"] + ".json")).write_text(json.dumps({
+            "exit_code": p.returncode, "category": category, "changed_files": len(changed),
+            "summary_present": result.exists()}), encoding="utf8")
         allowed = (changed <= SITE_EDITABLE if obj["scope"] == SITE_SCOPE else
                    all(k.startswith(("research/dot_four_market_v1/", "research/dot_daily_proxy_20261225/"))
                        and k.endswith((".py", ".md")) for k in changed))
