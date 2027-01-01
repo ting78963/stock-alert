@@ -38,6 +38,14 @@ def hidden_run(*args, **kwargs):
     return subprocess.run(*args, **kwargs)
 
 
+def node_runtime(root):
+    # Task Scheduler may not inherit the interactive user's updated PATH.
+    p = Path((root / "node-path.txt").read_text(encoding="utf8").strip())
+    if not p.is_absolute() or p.name.lower() != "node.exe" or not p.is_file():
+        raise RuntimeError("node_runtime_unavailable")
+    return str(p)
+
+
 def now():
     return dt.datetime.now(UTC).replace(microsecond=0)
 
@@ -334,7 +342,7 @@ def stage_work(obj, api, repo, root, db, codex):
         if obj["scope"] == SITE_SCOPE:
             for k in changed:
                 if k.endswith((".js", ".mjs")) and k in after:
-                    check = hidden_run(["node", "--check", str(work / k)], capture_output=True, timeout=30)
+                    check = hidden_run([node_runtime(root), "--check", str(work / k)], capture_output=True, timeout=30)
                     if check.returncode:
                         return "BLOCKED"
         return "DONE"  # isolated draft only; review and publication are separate
@@ -385,6 +393,54 @@ def run_operation(op, repo, root, db, codex, payload=None, api=None):
         return "DONE" if p.returncode == 0 and result.exists() and result.read_text(encoding="utf8").strip() == "DOT_INTAKE_CLI_OK" else "BLOCKED"
     finally:
         result.unlink(missing_ok=True)
+
+
+def recover_site_draft(root, repo, head, key):
+    """Local operator recovery only. Never invoked from a GitHub comment."""
+    if str(uuid.UUID(key)) != key:
+        raise RuntimeError("invalid_task_id")
+    verify_repo(repo, head)
+    with lock(root / "instance.lock"):
+        db = database(root)
+        try:
+            t = db.execute("SELECT * FROM tasks WHERE id=?", (key,)).fetchone()
+            if not t or t["op"] != "WORK_TASK" or t["state"] != "BLOCKED":
+                raise RuntimeError("not_blocked_work")
+            if json.loads(t["payload"])["scope"] != SITE_SCOPE:
+                raise RuntimeError("scope_mismatch")
+            source = repo.parent.parent / ".sites-dot-visual-preview" / ".sites-checkout"
+            def git(*args):
+                return hidden_run(["git", "-C", str(source), *args], capture_output=True,
+                                  stdin=subprocess.DEVNULL, timeout=30, check=True).stdout
+            if git("rev-parse", "HEAD").decode().strip() != SITE_HEAD or git("status", "--porcelain").strip():
+                raise RuntimeError("source_changed")
+            work = repo.parent / ".dot-work-snapshots" / key
+            present = set()
+            for p in work.rglob("*"):
+                if p.is_symlink() or (getattr(p.lstat(), "st_file_attributes", 0) & 0x400):
+                    raise RuntimeError("unsafe_worktree")
+                if p.is_file():
+                    present.add(p.relative_to(work).as_posix())
+            baseline = set(SITE_FILES) | {"tests/dot-auth-persistence.test.cjs"}
+            if not baseline <= present or present - baseline - SITE_EDITABLE - {"AGENTS.md"}:
+                raise RuntimeError("unexpected_files")
+            changed = set()
+            for name in baseline | (present & SITE_EDITABLE):
+                p = work / name
+                original = git("show", "HEAD:" + name) if name in baseline else None
+                if original is None or p.read_bytes().replace(b"\r\n", b"\n") != original.replace(b"\r\n", b"\n"):
+                    changed.add(name)
+            if not changed or not changed <= SITE_EDITABLE:
+                raise RuntimeError("invalid_draft")
+            for name in changed:
+                if name.endswith((".js", ".mjs")):
+                    hidden_run([node_runtime(root), "--check", str(work / name)],
+                               capture_output=True, timeout=30, check=True)
+            with db:
+                db.execute("UPDATE tasks SET state='DONE' WHERE id=?", (key,))
+                enqueue(db, key, t["source"], "DONE")
+        finally:
+            db.close()
 
 
 def verify_repo(repo, head):
@@ -450,9 +506,12 @@ def main():
     p.add_argument("--codex", required=True, type=Path)
     p.add_argument("--head", required=True)
     p.add_argument("--init", action="store_true")
+    p.add_argument("--recover-draft")
     a = p.parse_args()
     try:
-        if a.init:
+        if a.recover_draft:
+            recover_site_draft(a.state, a.repo, a.head, a.recover_draft)
+        elif a.init:
             verify_repo(a.repo, a.head)
             db = database(a.state, True); db.close()
         else:
