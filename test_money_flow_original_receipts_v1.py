@@ -1,4 +1,8 @@
 import json
+import errno
+import io
+from contextlib import redirect_stdout
+import money_flow_delivery_receipt_v1 as m
 import os
 from pathlib import Path
 import tempfile
@@ -80,5 +84,48 @@ class ReceiptTests(unittest.TestCase):
         with patch.object(v,"build_vcp_flex",return_value=card(1)),patch.object(v.urllib.request,"urlopen",return_value=Response()),patch("money_flow_delivery_receipt_v1.save_receipt",side_effect=OSError):
             self.assertTrue(v.notify_once(self.event,{}))
         self.assertEqual(self.files(),[])
+
+class CaptureRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "receipts"
+        self.env = patch.dict("os.environ", {m.FLAG: str(self.root)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.kw = dict(source="F15", kind="eod", day=datetime.now(m.TPE).date().isoformat(),
+                       retry=str(uuid4()), messages=[{"type":"flex","altText":"test","contents":{"type":"bubble"}}])
+    def test_transient_retry_frozen_receipt(self):
+        with patch.object(m, "save_receipt", side_effect=[OSError(errno.EIO,"private"),True]) as save:
+            self.assertTrue(m.capture_if_enabled(**self.kw))
+            self.assertEqual(save.call_count, 2)
+            self.assertEqual(save.call_args_list[0],save.call_args_list[1])
+    def test_disk_reserve_no_retry_and_safe_diagnostics(self):
+        with patch.object(m, "save_receipt", side_effect=m.ReceiptDiskReserveError(100)) as save, redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(m.capture_if_enabled(**self.kw))
+            self.assertEqual(save.call_count, 1)
+            self.assertIn("reason=disk_reserve", out.getvalue())
+            self.assertIn("free_bytes=100",out.getvalue())
+    def test_enospc_no_retry(self):
+        with patch.object(m, "save_receipt",side_effect=OSError(errno.ENOSPC,"sensitive path")) as save, redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(m.capture_if_enabled(**self.kw))
+            self.assertEqual(save.call_count,1)
+            self.assertNotIn("sensitive path",out.getvalue())
+    def test_bounded_retry(self):
+        with patch.object(m, "save_receipt",side_effect=OSError(errno.EAGAIN,"private")) as save, redirect_stdout(io.StringIO()):
+            self.assertFalse(m.capture_if_enabled(**self.kw))
+            self.assertEqual(save.call_count,m.MAX_CAPTURE_ATTEMPTS)
+    def test_success_and_duplicate_are_immutable(self):
+        self.assertTrue(m.capture_if_enabled(**self.kw))
+        path = next(self.root.glob("*.json"))
+        before = path.read_bytes()
+        self.assertFalse(m.capture_if_enabled(**self.kw))
+        self.assertEqual(before,path.read_bytes())
+        self.assertEqual(len(list(self.root.glob("*.json"))),1)
+    def test_real_reserve_guard(self):
+        with patch.object(m.shutil,"disk_usage",return_value=type("D",(),{"free":100})()),redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(m.capture_if_enabled(**self.kw))
+            self.assertIn("reason=disk_reserve",out.getvalue())
+            self.assertEqual(list(self.root.glob("*.json")),[])
 
 if __name__=="__main__":unittest.main()
